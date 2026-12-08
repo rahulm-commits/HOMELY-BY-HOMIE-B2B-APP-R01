@@ -8,7 +8,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.ServerConfigStore
@@ -430,7 +433,7 @@ class TransportNavigationTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("transport_mark_delivered_2").assertDoesNotExist()
     composeTestRule.onNodeWithTag("transport_arrived_bypass_2").assertDoesNotExist()
-    stopList.performScrollToNode(hasTestTag("transport_locked_stop_2"))
+    stopList.performScrollToNode(hasTestTag("transport_upcoming_stop_3"))
     composeTestRule.onNodeWithTag("transport_locked_stop_2").assertIsDisplayed()
     composeTestRule.onNodeWithTag("transport_locked_stop_2").performClick()
     composeTestRule.waitForIdle()
@@ -538,6 +541,7 @@ class TransportNavigationTest {
     stopList.performScrollToNode(hasTestTag("transport_upcoming_stop_4"))
     composeTestRule.onNodeWithTag("transport_upcoming_stop_4").assertIsDisplayed()
 
+    val compactTurnBannerHeight = composeTestRule.onNodeWithTag("transport_turn_banner").getUnclippedBoundsInRoot().height
     // Start Navigation button opens fullscreen map immediately with numbered chips 1, 2, 3, 4 and directions to Stop 1
     composeTestRule.onNodeWithText("Start Navigation").assertIsDisplayed()
     composeTestRule.onNodeWithTag("transport_navigate_primary_btn").performClick()
@@ -549,6 +553,10 @@ class TransportNavigationTest {
     composeTestRule.onNodeWithTag("fullscreen_recenter_gps_button").assertIsDisplayed()
     val headerBounds = composeTestRule.onNodeWithTag("nav_direction_header").getUnclippedBoundsInRoot()
     val fitButtonBounds = composeTestRule.onNodeWithTag("fullscreen_fit_route_button").getUnclippedBoundsInRoot()
+    assertTrue(
+      "Fullscreen navigation green banner (${headerBounds.height}) must remain proportional to compact banner ($compactTurnBannerHeight)",
+      headerBounds.height <= compactTurnBannerHeight * 1.6f,
+    )
     assertTrue(
       "Fit button (${fitButtonBounds.top}) must appear cleanly below nav banner (${headerBounds.bottom})",
       fitButtonBounds.top >= headerBounds.bottom,
@@ -596,5 +604,212 @@ class TransportNavigationTest {
     assertEquals(listOf("ord_1", "ord_2"), deliveredOrderIds)
     assertTrue(feedbackMessages.any { it.contains("Redirecting to Stop 03") })
     composeTestRule.onNodeWithText("REDIRECTING TO STOP #3 • PATHADIPALAM DAILY NEEDS").assertIsDisplayed()
+  }
+
+  @Test
+  fun allRoutesMode_preservesPerRouteStopSequencesAndMapTracks() {
+    val route2 = DeliveryRoute(
+      id = "KL-11-KZ02",
+      name = "Route #KZ-02: Kochi South",
+      vehicle = "Mahindra Bolero (KL-11-CD-8899)",
+      maxCrates = 40,
+      driverName = "Sajeev P.",
+      driverPhone = "+91 98470 55443",
+      stagingBay = "Bay #05 Ready",
+      dispatchWindow = "07:00 AM - 02:00 PM",
+      colorIndex = 1,
+      isActive = true,
+      stopOrderIds = listOf("s_fort", "s_mattancherry"),
+    )
+    val route2Shops = listOf(
+      Shop(
+        id = "s_fort",
+        shopCode = "SHOP-000201",
+        name = "Fort Kochi Traders",
+        ownerName = "Hameed",
+        phone = "9847011111",
+        address = "Fort Kochi",
+        pinCode = "682001",
+        routeId = route2.id,
+        latitude = 9.9500,
+        longitude = 76.2620,
+      ),
+      Shop(
+        id = "s_mattancherry",
+        shopCode = "SHOP-000202",
+        name = "Mattancherry Spice Mart",
+        ownerName = "Faisal",
+        phone = "9847022222",
+        address = "Mattancherry",
+        pinCode = "682002",
+        routeId = route2.id,
+        latitude = 9.9680,
+        longitude = 76.2420,
+      ),
+    )
+    val allShops = sampleShops.take(2) + route2Shops
+    val allOrders = sampleOrders.take(2) + listOf(
+      OrderRecord(
+        id = "ord_r2_1",
+        orderCode = "ORD-2026-00201",
+        shopId = "s_fort",
+        shopCode = "SHOP-000201",
+        shopName = "Fort Kochi Traders",
+        routeId = route2.id,
+        itemsSummary = "10 × Chips",
+        totalAmount = 1200.0,
+        itemCount = 10,
+        status = OrderStatus.CONFIRMED,
+        note = "COD",
+      ),
+    )
+
+    val allPlan = buildTransportRoutePlanState(
+      route = null,
+      allShops = allShops,
+      allOrders = allOrders,
+      selectedRouteId = RoutesCatalog.ALL,
+      allRoutes = listOf(sampleRoute, route2),
+    )
+    assertTrue(allPlan.isAllRoutesMode)
+    assertEquals(2, allPlan.fleetSummaries.size)
+    assertEquals(4, allPlan.totalStops)
+    assertEquals("s_edappally", allPlan.activeTargetForRoute(sampleRoute.id)?.shop?.id)
+    assertEquals("s_fort", allPlan.activeTargetForRoute(route2.id)?.shop?.id)
+    assertEquals(listOf(1, 2), allPlan.fleetSummaries[0].stops.map { it.stopNumber })
+    assertEquals(listOf(1, 2), allPlan.fleetSummaries[1].stops.map { it.stopNumber })
+
+    val (_, tracks) = com.example.ui.components.prepareMapRenderData(
+      shops = allShops,
+      routes = listOf(sampleRoute, route2),
+      selectedRouteId = RoutesCatalog.ALL,
+    )
+    assertEquals(listOf(sampleRoute.id, route2.id), tracks.map { it.route.id })
+  }
+
+  @Test
+  fun transportScreen_allRoutesDropdownAndMultiRouteWorkflow() {
+    val route2 = DeliveryRoute(
+      id = "KL-11-KZ02",
+      name = "Route #KZ-02: Kochi South",
+      vehicle = "Mahindra Bolero (KL-11-CD-8899)",
+      maxCrates = 40,
+      driverName = "Sajeev P.",
+      driverPhone = "+91 98470 55443",
+      stagingBay = "Bay #05 Ready",
+      dispatchWindow = "07:00 AM - 02:00 PM",
+      colorIndex = 1,
+      isActive = true,
+      stopOrderIds = listOf("s_fort", "s_mattancherry"),
+    )
+    val route2Shops = listOf(
+      Shop(
+        id = "s_fort",
+        shopCode = "SHOP-000201",
+        name = "Fort Kochi Traders",
+        ownerName = "Hameed",
+        phone = "9847011111",
+        address = "Fort Kochi",
+        pinCode = "682001",
+        routeId = route2.id,
+        latitude = 9.9500,
+        longitude = 76.2620,
+      ),
+      Shop(
+        id = "s_mattancherry",
+        shopCode = "SHOP-000202",
+        name = "Mattancherry Spice Mart",
+        ownerName = "Faisal",
+        phone = "9847022222",
+        address = "Mattancherry",
+        pinCode = "682002",
+        routeId = route2.id,
+        latitude = 9.9680,
+        longitude = 76.2420,
+      ),
+    )
+    val allShops = sampleShops.take(2) + route2Shops
+    val allOrders = sampleOrders.take(2) + listOf(
+      OrderRecord(
+        id = "ord_r2_1",
+        orderCode = "ORD-2026-00201",
+        shopId = "s_fort",
+        shopCode = "SHOP-000201",
+        shopName = "Fort Kochi Traders",
+        routeId = route2.id,
+        itemsSummary = "10 × Chips",
+        totalAmount = 1200.0,
+        itemCount = 10,
+        status = OrderStatus.CONFIRMED,
+        note = "COD",
+      ),
+    )
+    val deliveredOrderIds = mutableListOf<String>()
+
+    composeTestRule.setContent {
+      HomelyTheme {
+        TransportScreen(
+          shops = allShops,
+          orders = allOrders,
+          routes = listOf(sampleRoute, route2),
+          userDisplayName = "Arun Kumar",
+          onMarkOrderDelivered = { orderId, _, _ -> deliveredOrderIds += orderId },
+          onNavigateToRoutes = {},
+          onOpenSyncServers = {},
+          onShowFeedback = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    // Standard route selector defaults to All Routes
+    composeTestRule.onNodeWithTag("transport_route_selector").assertIsDisplayed()
+    composeTestRule.onNodeWithText("All Routes").assertIsDisplayed()
+    composeTestRule.onNodeWithText("All Vehicle Fleet (2 Routes)").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("transport_vehicle_closed_progress_bar", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("All 2 Vehicle Routes Shown").assertIsDisplayed()
+    composeTestRule.onNodeWithText("View Fleet Map").assertIsDisplayed()
+
+    // Expand vehicle details to verify multi-vehicle fleet summary rows
+    composeTestRule.onNodeWithTag("transport_vehicle_details_card").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("transport_fleet_vehicle_row_${sampleRoute.id}", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("transport_fleet_vehicle_row_${route2.id}", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("transport_vehicle_details_card").performClick()
+    composeTestRule.waitForIdle()
+
+    val stopList = composeTestRule.onNodeWithTag("transport_stop_list")
+    stopList.performScrollToKey("all_routes_legend")
+    composeTestRule.onNodeWithTag("transport_all_routes_legend", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("transport_legend_route_${sampleRoute.id}").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("transport_legend_route_${route2.id}").assertIsDisplayed()
+
+    // Route 2 Stop 1 can be completed independently while Route 1 Stop 1 is still pending
+    stopList.performScrollToKey("up_group_${route2.id}")
+    composeTestRule.onNodeWithTag("transport_route_group_${route2.id}").assertIsDisplayed()
+    stopList.performScrollToKey("up_${route2.id}_s_fort")
+    composeTestRule.onNodeWithTag("transport_${route2.id}_arrived_bypass_1").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("transport_${route2.id}_mark_delivered_1").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("confirm_pod_delivered_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(listOf("ord_r2_1"), deliveredOrderIds)
+
+    // Switch via StandardRouteDropdown to Route 2 specifically
+    stopList.performScrollToKey("route_trigger")
+    composeTestRule.onNodeWithTag("transport_route_selector").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("transport_route_selector_option_${route2.id}").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Start Navigation").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Mahindra Bolero", useUnmergedTree = true).assertIsDisplayed()
+
+    // Switch back to All Routes via the same StandardRouteDropdown
+    composeTestRule.onNodeWithTag("transport_route_selector").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("transport_route_selector_option_${RoutesCatalog.ALL}").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("All Vehicle Fleet (2 Routes)", useUnmergedTree = true).assertIsDisplayed()
   }
 }

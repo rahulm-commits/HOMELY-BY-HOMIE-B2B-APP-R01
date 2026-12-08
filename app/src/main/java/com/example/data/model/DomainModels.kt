@@ -83,6 +83,49 @@ object OrderStatus {
   const val CONFIRMED = "confirmed"
   const val DELIVERED = "delivered"
   const val REJECTED = "rejected"
+  const val UNDELIVERED = REJECTED
+
+  fun isUndelivered(status: String): Boolean =
+    status.equals(REJECTED, ignoreCase = true) || status.equals("undelivered", ignoreCase = true)
+
+  fun isDelivered(status: String): Boolean =
+    status.equals(DELIVERED, ignoreCase = true)
+
+  fun isTerminal(status: String): Boolean =
+    isDelivered(status) || isUndelivered(status)
+
+  fun isActiveDispatch(status: String): Boolean =
+    !isTerminal(status)
+
+  fun displayLabel(status: String): String = when {
+    isUndelivered(status) -> "Undelivered"
+    isDelivered(status) -> "Delivered"
+    status.equals(PENDING, ignoreCase = true) -> "Pending"
+    status.equals(CONFIRMED, ignoreCase = true) -> "Confirmed"
+    else -> status.replaceFirstChar { it.uppercase() }
+  }
+}
+
+object UndeliveredReasonsCatalog {
+  val options = listOf(
+    "Shop Closed",
+    "Owner / Staff Unavailable",
+    "Customer Cancelled / Returned",
+    "Delivery Refused",
+    "Road / Access Blocked",
+    "Rescheduled for Next Trip",
+  )
+
+  fun formatUndeliveredNote(reason: String, extraNote: String = ""): String {
+    val cleanReason = reason.trim().ifBlank { options.first() }
+    val cleanExtra = extraNote.trim()
+    val base = if (cleanExtra.isNotBlank() && !cleanExtra.equals(cleanReason, ignoreCase = true)) {
+      "Undelivered: $cleanReason • $cleanExtra"
+    } else {
+      "Undelivered: $cleanReason"
+    }
+    return base.take(500)
+  }
 }
 
 @Keep

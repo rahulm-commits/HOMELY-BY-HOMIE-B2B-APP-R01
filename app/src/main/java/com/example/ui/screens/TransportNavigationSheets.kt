@@ -61,7 +61,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +76,7 @@ import com.example.ui.components.RealOsmMapView
 import com.example.ui.components.StopPinState
 import com.example.ui.components.formatDistanceShort
 import com.example.ui.components.formatInr
+import com.example.ui.theme.RouteColorPalette
 import com.example.ui.theme.semanticColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -304,10 +307,10 @@ fun TurnByTurnDirectionsSheet(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = if (activeStop != null) {
-              "Turn-by-Turn • Stop ${activeStop.formattedStopNum}"
-            } else {
-              "Route Navigation Summary"
+            text = when {
+              planState.isAllRoutesMode -> "Fleet Routes Summary"
+              activeStop != null -> "Turn-by-Turn • Stop ${activeStop.formattedStopNum}"
+              else -> "Route Navigation Summary"
             },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
@@ -418,7 +421,7 @@ fun TurnByTurnDirectionsSheet(
           }
           items(
             items = planState.upcomingStops.drop(1),
-            key = { "next_stop_${it.shop.id}" },
+            key = { "next_stop_${it.routeId}_${it.shop.id}" },
             contentType = { "following_stop" },
           ) { nextStop ->
             Row(
@@ -443,7 +446,11 @@ fun TurnByTurnDirectionsSheet(
                 }
               }
               Text(
-                text = "${nextStop.shop.name} • ${nextStop.shop.address}",
+                text = if (planState.isAllRoutesMode) {
+                  "${nextStop.routeId} • ${nextStop.shop.name} • ${nextStop.shop.address}"
+                } else {
+                  "${nextStop.shop.name} • ${nextStop.shop.address}"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -703,23 +710,27 @@ fun FullscreenNavigationOverlay(
   isRedirectingToNextStop: Boolean = false,
 ) {
   val orderedStops = planState.stops
-  val activeStop = planState.activeTargetStop
   val focusedStop = selectedPinShopId
     ?.let { selId -> orderedStops.firstOrNull { it.shop.id == selId } }
-    ?: activeStop
+    ?: planState.activeTargetStop
     ?: orderedStops.firstOrNull()
+  val activeStop = if (planState.isAllRoutesMode && focusedStop != null) {
+    planState.activeTargetForRoute(focusedStop.routeId) ?: planState.activeTargetStop
+  } else {
+    planState.activeTargetStop
+  }
   val focusedIndex = if (focusedStop != null) {
     orderedStops.indexOfFirst { it.shop.id == focusedStop.shop.id }
   } else {
     -1
   }
   val isFocusedActive = focusedStop != null && activeStop != null && focusedStop.shop.id == activeStop.shop.id
-  val activeSteps = routeGeometry?.activeLegSteps.orEmpty()
+  val activeSteps = if (planState.isAllRoutesMode) emptyList() else routeGeometry?.activeLegSteps.orEmpty()
   val firstStep = activeSteps.firstOrNull()
   var showInlineSteps by remember(activeStop?.shop?.id) { mutableStateOf(false) }
 
   val navPins = orderedStops.map { stop ->
-    val distText = if (stop.isActiveTarget && routeGeometry != null && routeGeometry.activeLegDistanceMeters > 0) {
+    val distText = if (stop.isActiveTarget && !planState.isAllRoutesMode && routeGeometry != null && routeGeometry.activeLegDistanceMeters > 0) {
       formatDistanceShort(routeGeometry.activeLegDistanceMeters)
     } else if (stop.distanceFromUserMeters != null) {
       formatDistanceShort(stop.distanceFromUserMeters)
@@ -735,6 +746,11 @@ fun FullscreenNavigationOverlay(
         else -> StopPinState.UPCOMING
       },
       distanceLabel = distText,
+      routeColorSpec = if (planState.isAllRoutesMode) {
+        RouteColorPalette.specForIndex(stop.routeColorIndex)
+      } else {
+        null
+      },
     )
   }
 
@@ -742,7 +758,7 @@ fun FullscreenNavigationOverlay(
     RealOsmMapView(
       shops = orderedStops.map { it.shop },
       routes = routes,
-      selectedRouteId = planState.selectedRoute?.id ?: "ALL",
+      selectedRouteId = planState.selectedRouteId,
       selectedShopId = focusedStop?.shop?.id,
       showPolylines = true,
       userLatitude = userLatitude,
@@ -750,12 +766,13 @@ fun FullscreenNavigationOverlay(
       recenterUserTrigger = recenterTrigger,
       fitBoundsTrigger = fitBoundsTrigger,
       navigationPins = navPins,
-      activeLegPolyline = routeGeometry?.activeLegGeometry.orEmpty(),
-      upcomingRoutePolyline = routeGeometry?.upcomingGeometry.orEmpty(),
+      activeLegPolyline = if (planState.isAllRoutesMode) emptyList() else routeGeometry?.activeLegGeometry.orEmpty(),
+      upcomingRoutePolyline = if (planState.isAllRoutesMode) emptyList() else routeGeometry?.upcomingGeometry.orEmpty(),
       followUserLocation = followUserLocation,
       showBuiltInZoomControls = true,
-      fitBoundsIncludesUser = true,
+      fitBoundsIncludesUser = !planState.isAllRoutesMode,
       focusShopTrigger = focusShopTrigger,
+      showAllRouteTracks = planState.isAllRoutesMode,
       onPinSelected = onFocusPin,
       modifier = Modifier.fillMaxSize(),
     )
@@ -765,139 +782,188 @@ fun FullscreenNavigationOverlay(
       modifier = Modifier
         .align(Alignment.TopCenter)
         .fillMaxWidth()
-        .padding(horizontal = 10.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+        .padding(horizontal = 10.dp, vertical = 6.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.24f)),
         shadowElevation = 4.dp,
         modifier = Modifier
           .fillMaxWidth()
           .testTag("nav_direction_header"),
       ) {
+        val compactBannerFontPadding = PlatformTextStyle(includeFontPadding = false)
+        val compactBannerLineHeight = LineHeightStyle(
+          alignment = LineHeightStyle.Alignment.Center,
+          trim = LineHeightStyle.Trim.Both,
+        )
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-          verticalArrangement = Arrangement.spacedBy(5.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-          if (focusedStop != null && isFocusedActive) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Surface(
-                color = when {
-                  focusedStop.isReadyToCompleteDelivery -> MaterialTheme.semanticColors.success
-                  else -> MaterialTheme.colorScheme.primary
-                },
-                shape = RoundedCornerShape(6.dp),
-              ) {
-                Text(
-                  text = when {
-                    focusedStop.isReadyToCompleteDelivery -> "Arrived • Stop #${focusedStop.stopNumber} Ready"
-                    isRedirectingToNextStop -> "REDIRECTING TO STOP #${focusedStop.stopNumber} • ${focusedStop.shortShopName.uppercase()}"
-                    else -> "Stop #${focusedStop.stopNumber} of ${planState.totalStops} • ${focusedStop.shortShopName}"
-                  },
-                  style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, lineHeight = 14.sp),
-                  fontWeight = FontWeight.SemiBold,
-                  color = Color.White,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                )
-              }
-              if (activeSteps.size > 1) {
-                Text(
-                  text = if (showInlineSteps) "Hide Steps" else "Steps (${activeSteps.size})",
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { showInlineSteps = !showInlineSteps }
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                    .testTag("nav_toggle_steps_button"),
-                )
-              }
-            }
-          }
-
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Surface(
-              color = MaterialTheme.colorScheme.primary,
-              shape = RoundedCornerShape(9.dp),
-              modifier = Modifier.size(36.dp),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  imageVector = maneuverIconFor(if (isFocusedActive) firstStep else null),
-                  contentDescription = "Next turn",
-                  tint = MaterialTheme.colorScheme.onPrimary,
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-            }
             Column(
               modifier = Modifier.weight(1f),
-              verticalArrangement = Arrangement.spacedBy(1.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              val headerTitle = when {
-                focusedStop == null -> "All Deliveries Completed"
-                isFocusedActive && firstStep != null && firstStep.instruction.isNotBlank() -> firstStep.instruction
-                else -> "Stop ${focusedStop.stopNumber} of ${planState.totalStops}: ${focusedStop.shop.name}"
-              }
-              val subText = when {
-                focusedStop == null -> "Return to hub"
-                isFocusedActive && routeGeometry != null && routeGeometry.activeLegDistanceMeters > 0 -> {
-                  val eta = formatEtaSummary(routeGeometry.activeLegDistanceMeters, routeGeometry.activeLegDurationSeconds)
-                  val address = focusedStop.shop.address.trim()
-                  if (address.isNotBlank()) "$eta • $address" else eta
+              if (focusedStop != null && isFocusedActive) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Surface(
+                    color = when {
+                      focusedStop.isReadyToCompleteDelivery -> MaterialTheme.semanticColors.success
+                      else -> MaterialTheme.colorScheme.primary
+                    },
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f, fill = false),
+                  ) {
+                    Text(
+                      text = when {
+                        focusedStop.isReadyToCompleteDelivery -> "Arrived • Stop #${focusedStop.stopNumber} Ready"
+                        isRedirectingToNextStop -> "REDIRECTING TO STOP #${focusedStop.stopNumber} • ${focusedStop.shortShopName.uppercase()}"
+                        planState.isAllRoutesMode -> "${focusedStop.routeId} • Stop #${focusedStop.stopNumber} • ${focusedStop.shortShopName}"
+                        else -> "Stop #${focusedStop.stopNumber} of ${planState.totalStops} • ${focusedStop.shortShopName}"
+                      },
+                      style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 15.sp,
+                        platformStyle = compactBannerFontPadding,
+                        lineHeightStyle = compactBannerLineHeight,
+                      ),
+                      fontWeight = FontWeight.SemiBold,
+                      color = Color.White,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                  }
+                  if (activeSteps.size > 1) {
+                    Text(
+                      text = if (showInlineSteps) "Hide Steps" else "Steps (${activeSteps.size})",
+                      style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 15.sp,
+                        platformStyle = compactBannerFontPadding,
+                        lineHeightStyle = compactBannerLineHeight,
+                      ),
+                      fontWeight = FontWeight.SemiBold,
+                      color = MaterialTheme.colorScheme.primary,
+                      maxLines = 1,
+                      softWrap = false,
+                      modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { showInlineSteps = !showInlineSteps }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .testTag("nav_toggle_steps_button"),
+                    )
+                  }
                 }
-                focusedStop.distanceFromUserMeters != null ->
-                  "${formatDistanceShort(focusedStop.distanceFromUserMeters)} • ${focusedStop.shop.address}"
-                else ->
-                  "Stop ${focusedStop.stopNumber} of ${planState.totalStops} • ${focusedStop.shop.address}"
               }
-              Text(
-                text = headerTitle,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 19.sp),
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = subText,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.80f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Surface(
+                  color = MaterialTheme.colorScheme.primary,
+                  shape = RoundedCornerShape(8.dp),
+                  modifier = Modifier.size(32.dp),
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                      imageVector = maneuverIconFor(if (isFocusedActive) firstStep else null),
+                      contentDescription = "Next turn",
+                      tint = MaterialTheme.colorScheme.onPrimary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
+                }
+                Column(
+                  modifier = Modifier.weight(1f),
+                  verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  val headerTitle = when {
+                    focusedStop == null -> "All Deliveries Completed"
+                    planState.isAllRoutesMode -> "Stop ${focusedStop.stopNumber}: ${focusedStop.shop.name}"
+                    isFocusedActive && firstStep != null && firstStep.instruction.isNotBlank() -> firstStep.instruction
+                    else -> "Stop ${focusedStop.stopNumber} of ${planState.totalStops}: ${focusedStop.shop.name}"
+                  }
+                  val subText = when {
+                    focusedStop == null -> "Return to hub"
+                    planState.isAllRoutesMode -> "${focusedStop.routeName} • ${focusedStop.shop.address}"
+                    isFocusedActive && routeGeometry != null && routeGeometry.activeLegDistanceMeters > 0 -> {
+                      val eta = formatEtaSummary(routeGeometry.activeLegDistanceMeters, routeGeometry.activeLegDurationSeconds)
+                      val address = focusedStop.shop.address.trim()
+                      if (address.isNotBlank()) "$eta • $address" else eta
+                    }
+                    focusedStop.distanceFromUserMeters != null ->
+                      "${formatDistanceShort(focusedStop.distanceFromUserMeters)} • ${focusedStop.shop.address}"
+                    else ->
+                      "Stop ${focusedStop.stopNumber} of ${planState.totalStops} • ${focusedStop.shop.address}"
+                  }
+                  Text(
+                    text = headerTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                      fontSize = 13.sp,
+                      lineHeight = 16.sp,
+                      platformStyle = compactBannerFontPadding,
+                      lineHeightStyle = compactBannerLineHeight,
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = subText,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                      fontSize = 12.sp,
+                      lineHeight = 15.sp,
+                      platformStyle = compactBannerFontPadding,
+                      lineHeightStyle = compactBannerLineHeight,
+                    ),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
             }
+
             Box(
               modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .size(36.dp)
+                .size(48.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.14f))
                 .clickable(onClick = onExitFullscreen)
                 .testTag("transport_exit_fullscreen_button"),
               contentAlignment = Alignment.Center,
             ) {
-              Icon(
-                imageVector = Icons.Rounded.FullscreenExit,
-                contentDescription = "Exit fullscreen navigation",
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(18.dp),
-              )
+              Box(
+                modifier = Modifier
+                  .size(32.dp)
+                  .clip(CircleShape)
+                  .background(MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.FullscreenExit,
+                  contentDescription = "Exit fullscreen navigation",
+                  tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
             }
           }
 
@@ -913,12 +979,17 @@ fun FullscreenNavigationOverlay(
                     imageVector = maneuverIconFor(step),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(15.dp),
+                    modifier = Modifier.size(14.dp),
                   )
                   Text(
                     text = "${idx + 1}. ${step.instruction}" +
                       if (step.distanceMeters > 0) " (${formatDistanceShort(step.distanceMeters)})" else "",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                      fontSize = 12.sp,
+                      lineHeight = 15.sp,
+                      platformStyle = compactBannerFontPadding,
+                      lineHeightStyle = compactBannerLineHeight,
+                    ),
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -998,17 +1069,18 @@ fun FullscreenNavigationOverlay(
           ) {
             orderedStops.forEach { stop ->
               val isFocused = focusedStop?.shop?.id == stop.shop.id
+              val spec = if (planState.isAllRoutesMode) RouteColorPalette.specForIndex(stop.routeColorIndex) else null
               val chipBg = when {
-                isFocused && stop.isActiveTarget -> MaterialTheme.colorScheme.primary
+                isFocused && stop.isActiveTarget -> spec?.primary ?: MaterialTheme.colorScheme.primary
                 isFocused -> MaterialTheme.colorScheme.secondary
                 stop.isCompleted -> MaterialTheme.semanticColors.successContainer
-                stop.isActiveTarget -> MaterialTheme.colorScheme.primaryContainer
+                stop.isActiveTarget -> spec?.primary?.copy(alpha = 0.14f) ?: MaterialTheme.colorScheme.primaryContainer
                 else -> MaterialTheme.colorScheme.surfaceVariant
               }
               val chipContent = when {
-                isFocused -> MaterialTheme.colorScheme.onPrimary
+                isFocused -> Color.White
                 stop.isCompleted -> MaterialTheme.semanticColors.success
-                stop.isActiveTarget -> MaterialTheme.colorScheme.primary
+                stop.isActiveTarget -> spec?.primary ?: MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.onSurface
               }
               Surface(
@@ -1017,18 +1089,32 @@ fun FullscreenNavigationOverlay(
                 border = if (isFocused) {
                   null
                 } else {
-                  BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+                  BorderStroke(1.dp, (spec?.primary ?: MaterialTheme.colorScheme.outline).copy(alpha = 0.28f))
                 },
                 modifier = Modifier
                   .clip(RoundedCornerShape(999.dp))
                   .clickable { onFocusPin(stop.shop.id) }
-                  .testTag("nav_stop_chip_${stop.stopNumber}"),
+                  .testTag(
+                    if (planState.isAllRoutesMode) {
+                      "nav_stop_chip_${stop.routeId}_${stop.stopNumber}"
+                    } else {
+                      "nav_stop_chip_${stop.stopNumber}"
+                    }
+                  ),
               ) {
                 Row(
                   modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
+                  if (spec != null && !isFocused) {
+                    Box(
+                      modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(spec.primary),
+                    )
+                  }
                   Text(
                     text = "${stop.stopNumber}",
                     style = MaterialTheme.typography.labelMedium,

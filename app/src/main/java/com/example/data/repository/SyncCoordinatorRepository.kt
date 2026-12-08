@@ -1445,15 +1445,19 @@ class SyncCoordinatorRepository(
     }
 
     val shouldRestoreStock = baseOrder != null &&
-      newStatus == OrderStatus.REJECTED &&
-      baseOrder.status != OrderStatus.REJECTED &&
-      baseOrder.status != OrderStatus.DELIVERED
+      OrderStatus.isUndelivered(newStatus) &&
+      !OrderStatus.isTerminal(baseOrder.status)
     val shouldDeductAgain = baseOrder != null &&
-      baseOrder.status == OrderStatus.REJECTED &&
-      (newStatus == OrderStatus.CONFIRMED || newStatus == OrderStatus.PENDING)
+      OrderStatus.isUndelivered(baseOrder.status) &&
+      OrderStatus.isActiveDispatch(newStatus)
 
     if (isLocalTestMode) {
       primary.updateOrderStatus(resolvedOrderId, newStatus, note)
+    }
+
+    if (OrderStatus.isTerminal(newStatus)) {
+      configStore.setOrderPacked(resolvedOrderId, false)
+      configStore.clearOrderStockPending(resolvedOrderId)
     }
 
     val updatedOrder = baseOrder?.copy(

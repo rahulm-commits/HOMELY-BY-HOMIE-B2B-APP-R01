@@ -450,26 +450,43 @@ class HomelyViewModel(
 
   fun cancelOrder(order: OrderRecord) {
     viewModelScope.launch {
+      val reasonNote = order.note.ifBlank { "Undelivered: Customer Cancelled / Returned" }
       val result = repository.updateOrderStatus(
         orderId = order.id,
         newStatus = OrderStatus.REJECTED,
-        note = order.note.ifBlank { "Cancelled by user" },
+        note = reasonNote,
       )
       if (result.isSuccess) {
-        _feedback.tryEmit("Order ${order.orderCode} cancelled • Stock restored")
+        _feedback.tryEmit("Order ${order.orderCode} marked Undelivered • Stock restored")
       } else {
-        _feedback.tryEmit(result.exceptionOrNull()?.localizedMessage ?: "Failed to cancel order")
+        _feedback.tryEmit(result.exceptionOrNull()?.localizedMessage ?: "Failed to update order")
       }
     }
   }
 
   fun markOrderDelivered(orderId: String, shopName: String, podNote: String) {
     viewModelScope.launch {
-      val result = repository.updateOrderStatus(orderId, com.example.data.model.OrderStatus.DELIVERED, podNote)
+      val result = repository.updateOrderStatus(orderId, OrderStatus.DELIVERED, podNote)
       if (result.isSuccess) {
         _feedback.tryEmit("Delivered to $shopName")
       } else {
         _feedback.tryEmit(result.exceptionOrNull()?.localizedMessage ?: "Could not mark order delivered")
+      }
+    }
+  }
+
+  fun markOrderUndelivered(
+    orderId: String,
+    shopName: String,
+    reasonNote: String,
+  ) {
+    val cleanNote = reasonNote.trim().ifBlank { "Undelivered: Shop Closed" }
+    viewModelScope.launch {
+      val result = repository.updateOrderStatus(orderId, OrderStatus.REJECTED, cleanNote)
+      if (result.isSuccess) {
+        _feedback.tryEmit("$shopName marked Undelivered • Stock restored")
+      } else {
+        _feedback.tryEmit(result.exceptionOrNull()?.localizedMessage ?: "Could not mark order undelivered")
       }
     }
   }

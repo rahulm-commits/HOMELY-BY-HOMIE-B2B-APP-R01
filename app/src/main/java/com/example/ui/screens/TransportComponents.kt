@@ -1,16 +1,25 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -65,14 +74,24 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,6 +99,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.RoutesCatalog
 import com.example.data.remote.NavigationRouteResult
 import com.example.data.remote.TurnStep
 import com.example.ui.components.NavigationMapPin
@@ -87,6 +107,7 @@ import com.example.ui.components.RealOsmMapView
 import com.example.ui.components.StopPinState
 import com.example.ui.components.formatDistanceShort
 import com.example.ui.components.formatInr
+import com.example.ui.theme.RouteColorPalette
 import com.example.ui.theme.semanticColors
 import java.util.Locale
 
@@ -393,263 +414,500 @@ fun ActiveRouteTriggerCard(
 fun VehicleProgressCard(
   planState: TransportRoutePlanState,
   onEditVehicleClick: (() -> Unit)? = null,
+  onEditRouteClick: ((DeliveryRoute) -> Unit)? = null,
+  onSelectRouteClick: ((String) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val route = planState.selectedRoute
+  var isExpanded by rememberSaveable(planState.selectedRouteId) { mutableStateOf(false) }
+  val cardInteractionSource = remember { MutableInteractionSource() }
+  val chevronRotation by animateFloatAsState(
+    targetValue = if (isExpanded) 180f else 0f,
+    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+    label = "transport_vehicle_chevron",
+  )
+  val completionFraction = (planState.completionPercent / 100f).coerceIn(0f, 1f)
+  val animatedCompletionFraction by animateFloatAsState(
+    targetValue = completionFraction,
+    animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+    label = "transport_vehicle_closed_progress",
+  )
   val vehicleSummary = parseVehicleSummary(route?.vehicle.orEmpty())
   val nextStopLabel = planState.activeTargetStop?.let {
     "Stop ${it.formattedStopNum} (${it.shortShopName})"
   } ?: if (planState.totalStops > 0) "All Stops Done" else "No Stops"
+
+  val headerTitle = when {
+    planState.isAllRoutesMode -> "All Vehicle Fleet (${planState.fleetSummaries.size} Routes)"
+    planState.isUnallocatedMode -> "Unassigned Queue"
+    else -> vehicleSummary.modelName
+  }
 
   Surface(
     color = MaterialTheme.colorScheme.surface,
     shape = RoundedCornerShape(14.dp),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
     shadowElevation = 2.dp,
-    modifier = modifier.fillMaxWidth(),
+    modifier = modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(14.dp))
+      .clickable(
+        interactionSource = cardInteractionSource,
+        indication = null,
+      ) { isExpanded = !isExpanded }
+      .testTag("transport_vehicle_details_card"),
   ) {
     Column(
-      modifier = Modifier.padding(9.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
+      modifier = Modifier.fillMaxWidth(),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top,
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(
+            start = 10.dp,
+            end = 10.dp,
+            top = 10.dp,
+            bottom = if (isExpanded) 10.dp else 8.dp,
+          ),
       ) {
+        // Always visible collapsed header: vehicle/fleet name + stop completion summary + chevron
         Row(
-          modifier = Modifier.weight(1f),
-          horizontalArrangement = Arrangement.spacedBy(9.dp),
-          verticalAlignment = Alignment.Top,
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Surface(
-            color = MaterialTheme.colorScheme.secondary,
-            shape = CircleShape,
-            modifier = Modifier
-              .padding(top = 2.dp)
-              .size(28.dp),
+          Row(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(
-                imageVector = Icons.Rounded.LocalShipping,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondary,
-                modifier = Modifier.size(16.dp),
-              )
-            }
-          }
-          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Surface(
+              color = MaterialTheme.colorScheme.secondary,
+              shape = CircleShape,
+              modifier = Modifier.size(32.dp),
             ) {
-              Text(
-                text = vehicleSummary.modelName,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-              )
-              Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = RoundedCornerShape(999.dp),
-              ) {
-                Text(
-                  text = vehicleSummary.vehicleTypeTag,
-                  style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.secondary,
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+              Box(contentAlignment = Alignment.Center) {
+                Icon(
+                  imageVector = Icons.Rounded.LocalShipping,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onSecondary,
+                  modifier = Modifier.size(17.dp),
                 )
               }
             }
             Text(
-              text = vehicleSummary.plateNumber.ifBlank { "Plate number not set" },
-              style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.secondary,
-            )
-            if (vehicleSummary.extraDetails.isNotBlank()) {
-              Text(
-                text = vehicleSummary.extraDetails,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            Text(
-              text = "Driver: ${route?.driverName ?: "Assigned"} | ${route?.dispatchWindow ?: "Morning Run"}",
-              style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              text = headerTitle,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
             )
           }
-        }
 
-        Column(horizontalAlignment = Alignment.End) {
+          Spacer(modifier = Modifier.width(6.dp))
+
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
           ) {
-            if (onEditVehicleClick != null) {
-              Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-                shape = CircleShape,
-                modifier = Modifier
-                  .minimumInteractiveComponentSize()
-                  .size(32.dp)
-                  .clip(CircleShape)
-                  .clickable(onClick = onEditVehicleClick)
-                  .testTag("transport_edit_vehicle_button"),
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = "Edit vehicle and driver details",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp),
-                  )
-                }
-              }
-            }
             Surface(
               color = MaterialTheme.colorScheme.primaryContainer,
               shape = RoundedCornerShape(999.dp),
             ) {
               Text(
-                text = route?.id?.substringBefore("-") ?: "ROUTE",
-                style = MaterialTheme.typography.labelSmall,
+                text = "${planState.completedCount}/${planState.totalStops} Stops • ${planState.completionPercent}%",
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
               )
             }
+            Icon(
+              imageVector = Icons.Rounded.ExpandMore,
+              contentDescription = if (isExpanded) "Collapse vehicle details" else "Expand vehicle details",
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier
+                .size(20.dp)
+                .rotate(chevronRotation),
+            )
           }
-          Spacer(modifier = Modifier.height(3.dp))
-          Text(
-            text = route?.stagingBay ?: "Bay #03",
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-          )
         }
-      }
 
-      Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Column(
-          modifier = Modifier.padding(7.dp),
-          verticalArrangement = Arrangement.spacedBy(5.dp),
+        AnimatedVisibility(
+          visible = isExpanded,
+          enter = expandVertically(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            expandFrom = Alignment.Top,
+          ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+          exit = shrinkVertically(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            shrinkTowards = Alignment.Top,
+          ) + fadeOut(animationSpec = tween(durationMillis = 140)),
         ) {
-          Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(top = 8.dp)
+              .testTag("transport_vehicle_details_expanded"),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+          ) {
+          HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
+
+          if (planState.isAllRoutesMode && planState.fleetSummaries.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              planState.fleetSummaries.forEach { summary ->
+                val spec = RouteColorPalette.specForIndex(summary.route.colorIndex)
+                Surface(
+                  color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                  shape = RoundedCornerShape(10.dp),
+                  border = BorderStroke(1.dp, spec.primary.copy(alpha = 0.35f)),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("transport_fleet_vehicle_row_${summary.route.id}"),
+                ) {
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(horizontal = 9.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Box(
+                      modifier = Modifier
+                        .size(11.dp)
+                        .clip(CircleShape)
+                        .background(spec.primary),
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                      Text(
+                        text = summary.route.name,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      val plateSuffix = summary.vehicleSummary.plateNumber
+                        .takeIf { it.isNotBlank() }
+                        ?.let { " ($it)" }
+                        .orEmpty()
+                      Text(
+                        text = "${summary.vehicleSummary.modelName}$plateSuffix • ${summary.route.driverName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                    Surface(
+                      color = spec.primary.copy(alpha = 0.14f),
+                      shape = RoundedCornerShape(999.dp),
+                      modifier = if (onSelectRouteClick != null) {
+                        Modifier
+                          .clip(RoundedCornerShape(999.dp))
+                          .clickable { onSelectRouteClick(summary.route.id) }
+                          .testTag("transport_fleet_focus_${summary.route.id}")
+                      } else {
+                        Modifier
+                      },
+                    ) {
+                      Text(
+                        text = "${summary.completedCount}/${summary.totalStops} • Focus",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = spec.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                      )
+                    }
+                    if (onEditRouteClick != null) {
+                      Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                        shape = CircleShape,
+                        modifier = Modifier
+                          .minimumInteractiveComponentSize()
+                          .size(30.dp)
+                          .clip(CircleShape)
+                          .clickable { onEditRouteClick(summary.route) }
+                          .testTag("transport_fleet_edit_${summary.route.id}"),
+                      ) {
+                        Box(contentAlignment = Alignment.Center) {
+                          Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit ${summary.route.name} vehicle details",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp),
+                          )
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          } else if (planState.isUnallocatedMode) {
+            Text(
+              text = "Shops shown here are not assigned to any vehicle route yet.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          } else {
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Storefront,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(15.dp),
-                )
-                Text(
-                  text = "${planState.completedCount} of ${planState.totalStops} Stops Completed",
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-              }
-              Text(
-                text = "${planState.completionPercent}% • ${planState.estimatedFinishText}",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-              )
-            }
-            LinearProgressIndicator(
-              progress = { (planState.completionPercent / 100f).coerceIn(0f, 1f) },
-              color = MaterialTheme.colorScheme.primary,
-              trackColor = MaterialTheme.colorScheme.surfaceVariant,
-              strokeCap = StrokeCap.Round,
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(999.dp)),
-            )
-          }
-
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Surface(
-              color = MaterialTheme.colorScheme.surface,
-              shape = RoundedCornerShape(9.dp),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-              shadowElevation = 1.dp,
-              modifier = Modifier.weight(1f),
+              verticalAlignment = Alignment.Top,
             ) {
               Column(
-                modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
               ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Text(
+                    text = vehicleSummary.plateNumber.ifBlank { "Plate number not set" },
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.secondary,
+                  )
+                  Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(999.dp),
+                  ) {
+                    Text(
+                      text = vehicleSummary.vehicleTypeTag,
+                      style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                      fontWeight = FontWeight.SemiBold,
+                      color = MaterialTheme.colorScheme.secondary,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                  }
+                }
+                if (vehicleSummary.extraDetails.isNotBlank()) {
+                  Text(
+                    text = vehicleSummary.extraDetails,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
                 Text(
-                  text = "Cash to Collect",
-                  style = MaterialTheme.typography.labelSmall,
+                  text = "Driver: ${route?.driverName ?: "Assigned"} | ${route?.dispatchWindow ?: "Morning Run"}",
+                  style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                  text = formatInr(planState.cashToCollect),
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.secondary,
-                )
-              }
-            }
-
-            Surface(
-              color = MaterialTheme.colorScheme.surface,
-              shape = RoundedCornerShape(9.dp),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-              shadowElevation = 1.dp,
-              modifier = Modifier.weight(1f),
-            ) {
-              Column(
-                modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-              ) {
-                Text(
-                  text = "Next Destination",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                  text = nextStopLabel,
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.primary,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
-                  textAlign = TextAlign.Center,
+                )
+              }
+
+              Column(horizontalAlignment = Alignment.End) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  if (onEditVehicleClick != null) {
+                    Surface(
+                      color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                      shape = CircleShape,
+                      modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onEditVehicleClick)
+                        .testTag("transport_edit_vehicle_button"),
+                    ) {
+                      Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                          imageVector = Icons.Rounded.Edit,
+                          contentDescription = "Edit vehicle and driver details",
+                          tint = MaterialTheme.colorScheme.primary,
+                          modifier = Modifier.size(16.dp),
+                        )
+                      }
+                    }
+                  }
+                  Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(999.dp),
+                  ) {
+                    Text(
+                      text = route?.id?.substringBefore("-") ?: "ROUTE",
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    )
+                  }
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                  text = route?.stagingBay ?: "Bay #03",
+                  style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
                 )
               }
             }
           }
+
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(7.dp),
+              verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+              Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Storefront,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                      text = "${planState.completedCount} of ${planState.totalStops} Stops Completed",
+                      style = MaterialTheme.typography.labelMedium,
+                      fontWeight = FontWeight.SemiBold,
+                      color = MaterialTheme.colorScheme.onSurface,
+                    )
+                  }
+                  Text(
+                    text = "${planState.completionPercent}% • ${planState.estimatedFinishText}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                }
+                LinearProgressIndicator(
+                  progress = { (planState.completionPercent / 100f).coerceIn(0f, 1f) },
+                  color = MaterialTheme.colorScheme.primary,
+                  trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                  strokeCap = StrokeCap.Round,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                )
+              }
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Surface(
+                  color = MaterialTheme.colorScheme.surface,
+                  shape = RoundedCornerShape(9.dp),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                  shadowElevation = 1.dp,
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Column(
+                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                  ) {
+                    Text(
+                      text = "Cash to Collect",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                      text = formatInr(planState.cashToCollect),
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.secondary,
+                    )
+                  }
+                }
+
+                Surface(
+                  color = MaterialTheme.colorScheme.surface,
+                  shape = RoundedCornerShape(9.dp),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                  shadowElevation = 1.dp,
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Column(
+                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                  ) {
+                    val activeFleetCount = planState.fleetSummaries.count { it.pendingCount > 0 }
+                    Text(
+                      text = if (planState.isAllRoutesMode) "Active Vehicles" else "Next Destination",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                      text = if (planState.isAllRoutesMode) {
+                        "$activeFleetCount of ${planState.fleetSummaries.size} Routes"
+                      } else {
+                        nextStopLabel
+                      },
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.primary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      textAlign = TextAlign.Center,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+      AnimatedVisibility(
+        visible = !isExpanded,
+        enter = expandVertically(
+          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+          expandFrom = Alignment.Bottom,
+        ) + fadeIn(animationSpec = tween(durationMillis = 160)),
+        exit = shrinkVertically(
+          animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+          shrinkTowards = Alignment.Bottom,
+        ) + fadeOut(animationSpec = tween(durationMillis = 120)),
+      ) {
+        val barColor = if (planState.completionPercent >= 100 && planState.totalStops > 0) {
+          MaterialTheme.semanticColors.success
+        } else {
+          MaterialTheme.colorScheme.primary
+        }
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(4.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+            .semantics {
+              progressBarRangeInfo = ProgressBarRangeInfo(completionFraction, 0f..1f)
+              contentDescription = "${planState.completedCount} of ${planState.totalStops} deliveries completed"
+            }
+            .testTag("transport_vehicle_closed_progress_bar"),
+        ) {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth(animatedCompletionFraction)
+              .fillMaxHeight()
+              .background(barColor),
+          )
         }
       }
     }
@@ -738,8 +996,15 @@ fun TransportMapCard(
   modifier: Modifier = Modifier,
 ) {
   val activeStop = planState.activeTargetStop
+  val focusedAllRoutesStop = remember(planState.isAllRoutesMode, planState.stops, selectedPinShopId) {
+    if (planState.isAllRoutesMode && selectedPinShopId != null) {
+      planState.stops.firstOrNull { it.shop.id == selectedPinShopId }
+    } else {
+      null
+    }
+  }
   val navPins = planState.stops.map { stop ->
-    val distText = if (stop.isActiveTarget && routeGeometry != null && routeGeometry.activeLegDistanceMeters > 0) {
+    val distText = if (stop.isActiveTarget && !planState.isAllRoutesMode && routeGeometry != null && routeGeometry.activeLegDistanceMeters > 0) {
       formatDistanceShort(routeGeometry.activeLegDistanceMeters)
     } else if (stop.distanceFromUserMeters != null) {
       formatDistanceShort(stop.distanceFromUserMeters)
@@ -755,31 +1020,55 @@ fun TransportMapCard(
         else -> StopPinState.UPCOMING
       },
       distanceLabel = distText,
+      routeColorSpec = if (planState.isAllRoutesMode) {
+        RouteColorPalette.specForIndex(stop.routeColorIndex)
+      } else {
+        null
+      },
     )
   }
 
-  val firstStep: TurnStep? = routeGeometry?.activeLegSteps?.firstOrNull()
+  val firstStep: TurnStep? = if (planState.isAllRoutesMode) null else routeGeometry?.activeLegSteps?.firstOrNull()
   val legDistanceStr = when {
-    routeGeometry != null && routeGeometry.activeLegDistanceMeters > 0 ->
+    !planState.isAllRoutesMode && routeGeometry != null && routeGeometry.activeLegDistanceMeters > 0 ->
       formatDistanceShort(routeGeometry.activeLegDistanceMeters)
     activeStop?.distanceFromUserMeters != null ->
       formatDistanceShort(activeStop.distanceFromUserMeters)
     else -> "Ready"
   }
-  val legSummaryPill = if (activeStop != null && routeGeometry != null && routeGeometry.activeLegDistanceMeters > 0) {
-    "Stop ${activeStop.formattedStopNum} • ${formatEtaSummary(routeGeometry.activeLegDistanceMeters, routeGeometry.activeLegDurationSeconds)}"
-  } else if (activeStop != null) {
-    "Next: Stop ${activeStop.formattedStopNum} • ${activeStop.shortShopName}"
-  } else {
-    "All ${planState.totalStops} Stops Completed"
+  val legSummaryPill = when {
+    planState.isAllRoutesMode && focusedAllRoutesStop != null ->
+      "${focusedAllRoutesStop.routeName.substringBefore(":")} • Stop ${focusedAllRoutesStop.formattedStopNum} (${focusedAllRoutesStop.shortShopName})"
+    planState.isAllRoutesMode ->
+      "${planState.fleetSummaries.size} Vehicle Routes • ${planState.completedCount}/${planState.totalStops} Stops"
+    planState.isUnallocatedMode ->
+      "Unassigned • ${planState.totalStops} Shops"
+    activeStop != null && routeGeometry != null && routeGeometry.activeLegDistanceMeters > 0 ->
+      "Stop ${activeStop.formattedStopNum} • ${formatEtaSummary(routeGeometry.activeLegDistanceMeters, routeGeometry.activeLegDurationSeconds)}"
+    activeStop != null ->
+      "Next: Stop ${activeStop.formattedStopNum} • ${activeStop.shortShopName}"
+    else ->
+      "All ${planState.totalStops} Stops Completed"
   }
 
   val instructionTitle = when {
+    planState.isAllRoutesMode && focusedAllRoutesStop != null ->
+      "Stop ${focusedAllRoutesStop.formattedStopNum}: ${focusedAllRoutesStop.shop.name}"
+    planState.isAllRoutesMode ->
+      "All ${planState.fleetSummaries.size} Vehicle Routes Shown"
+    planState.isUnallocatedMode ->
+      "${planState.totalStops} Unassigned Shops"
     activeStop == null -> "All route stops completed!"
     firstStep != null && firstStep.instruction.isNotBlank() -> firstStep.instruction
     else -> "Head toward ${activeStop.shop.name}"
   }
   val instructionSub = when {
+    planState.isAllRoutesMode && focusedAllRoutesStop != null ->
+      "${focusedAllRoutesStop.routeName} • ${focusedAllRoutesStop.shop.address}"
+    planState.isAllRoutesMode ->
+      "${planState.pendingCount} pending stops across routes • Tap a pin or route"
+    planState.isUnallocatedMode ->
+      "Assign stops to a vehicle route in Route Planning"
     activeStop == null -> "Return to Dispatch Hub"
     firstStep != null && firstStep.distanceMeters > 0 ->
       "In ${formatDistanceShort(firstStep.distanceMeters)} • Stop ${activeStop.formattedStopNum}: ${activeStop.shortShopName}"
@@ -799,20 +1088,21 @@ fun TransportMapCard(
       RealOsmMapView(
         shops = planState.stops.map { it.shop },
         routes = routes,
-        selectedRouteId = planState.selectedRoute?.id ?: "ALL",
-        selectedShopId = selectedPinShopId ?: activeStop?.shop?.id,
+        selectedRouteId = planState.selectedRouteId,
+        selectedShopId = selectedPinShopId ?: if (planState.isAllRoutesMode) null else activeStop?.shop?.id,
         showPolylines = true,
         userLatitude = userLatitude,
         userLongitude = userLongitude,
         recenterUserTrigger = recenterTrigger,
         fitBoundsTrigger = fitBoundsTrigger,
         navigationPins = navPins,
-        activeLegPolyline = routeGeometry?.activeLegGeometry.orEmpty(),
-        upcomingRoutePolyline = routeGeometry?.upcomingGeometry.orEmpty(),
+        activeLegPolyline = if (planState.isAllRoutesMode) emptyList() else routeGeometry?.activeLegGeometry.orEmpty(),
+        upcomingRoutePolyline = if (planState.isAllRoutesMode) emptyList() else routeGeometry?.upcomingGeometry.orEmpty(),
         followUserLocation = followUserLocation,
         showBuiltInZoomControls = false,
-        fitBoundsIncludesUser = true,
+        fitBoundsIncludesUser = !planState.isAllRoutesMode,
         focusShopTrigger = focusShopTrigger,
+        showAllRouteTracks = planState.isAllRoutesMode,
         onPinSelected = onPinSelected,
         modifier = Modifier.fillMaxSize(),
       )
@@ -997,6 +1287,7 @@ fun UpcomingStopCard(
   activeTargetStopNumber: Int? = null,
   onFocusActiveStop: () -> Unit = {},
   onConfirmArrived: () -> Unit = {},
+  tagPrefix: String = "",
 ) {
   Surface(
     color = MaterialTheme.colorScheme.surface,
@@ -1013,7 +1304,7 @@ fun UpcomingStopCard(
       .fillMaxWidth()
       .clip(RoundedCornerShape(14.dp))
       .clickable(onClick = onCardClick)
-      .testTag("transport_upcoming_stop_${stop.stopNumber}"),
+      .testTag("transport_${tagPrefix}upcoming_stop_${stop.stopNumber}"),
   ) {
     Column(
       modifier = Modifier.padding(11.dp),
@@ -1199,7 +1490,7 @@ fun UpcomingStopCard(
                   .weight(1.4f)
                   .clip(RoundedCornerShape(9.dp))
                   .clickable(onClick = onMarkDelivered)
-                  .testTag("transport_mark_delivered_${stop.stopNumber}"),
+                  .testTag("transport_${tagPrefix}mark_delivered_${stop.stopNumber}"),
               ) {
                 Row(
                   modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
@@ -1231,7 +1522,7 @@ fun UpcomingStopCard(
                   .weight(1.65f)
                   .clip(RoundedCornerShape(9.dp))
                   .clickable(onClick = onConfirmArrived)
-                  .testTag("transport_arrived_bypass_${stop.stopNumber}"),
+                  .testTag("transport_${tagPrefix}arrived_bypass_${stop.stopNumber}"),
               ) {
                 Row(
                   modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
@@ -1266,7 +1557,7 @@ fun UpcomingStopCard(
                 .weight(1.4f)
                 .clip(RoundedCornerShape(9.dp))
                 .clickable(onClick = onFocusActiveStop)
-                .testTag("transport_locked_stop_${stop.stopNumber}"),
+                .testTag("transport_${tagPrefix}locked_stop_${stop.stopNumber}"),
             ) {
               Row(
                 modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
@@ -1302,6 +1593,7 @@ fun DeliveredStopCard(
   stop: TransportStopItem,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  tagPrefix: String = "",
 ) {
   Surface(
     color = MaterialTheme.colorScheme.surface,
@@ -1312,7 +1604,7 @@ fun DeliveredStopCard(
       .fillMaxWidth()
       .clip(RoundedCornerShape(14.dp))
       .clickable(onClick = onClick)
-      .testTag("transport_delivered_stop_${stop.stopNumber}"),
+      .testTag("transport_${tagPrefix}delivered_stop_${stop.stopNumber}"),
   ) {
     Column(
       modifier = Modifier.padding(11.dp),
@@ -1408,11 +1700,14 @@ fun TransportActionDock(
   onCompleteStopClick: () -> Unit,
   onConfirmArrivedClick: () -> Unit = {},
   modifier: Modifier = Modifier,
+  isAllRoutesMode: Boolean = false,
+  totalStops: Int = 0,
 ) {
-  val primaryLabel = if (activeStop != null) {
-    "Start Navigation"
-  } else {
-    "Route Complete"
+  val canOpenMap = activeStop != null || (isAllRoutesMode && totalStops > 0)
+  val primaryLabel = when {
+    isAllRoutesMode && totalStops > 0 -> "View Fleet Map"
+    activeStop != null -> "Start Navigation"
+    else -> "Route Complete"
   }
 
   Surface(
@@ -1457,7 +1752,7 @@ fun TransportActionDock(
             .weight(1f)
             .height(46.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = activeStop != null, onClick = onNavigatePrimaryClick)
+            .clickable(enabled = canOpenMap, onClick = onNavigatePrimaryClick)
             .testTag("transport_navigate_primary_btn"),
         ) {
           Row(
@@ -1531,5 +1826,137 @@ fun maneuverIconFor(step: TurnStep?): ImageVector {
     mod == "slight right" -> Icons.Rounded.TurnSlightRight
     type == "depart" -> Icons.Rounded.Navigation
     else -> Icons.Rounded.Straight
+  }
+}
+
+@Composable
+fun AllRoutesLegendStrip(
+  fleetSummaries: List<TransportRouteFleetSummary>,
+  onSelectRoute: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Box(
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("transport_all_routes_legend"),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+  fleetSummaries.forEach { summary ->
+      val spec = RouteColorPalette.specForIndex(summary.route.colorIndex)
+      Surface(
+        color = spec.primary.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, spec.primary.copy(alpha = 0.45f)),
+        modifier = Modifier
+          .clip(RoundedCornerShape(999.dp))
+          .clickable { onSelectRoute(summary.route.id) }
+          .testTag("transport_legend_route_${summary.route.id}"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(9.dp)
+              .clip(CircleShape)
+              .background(spec.primary),
+          )
+          Text(
+            text = summary.route.id,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+          )
+          Surface(
+            color = spec.primary.copy(alpha = 0.16f),
+            shape = RoundedCornerShape(999.dp),
+          ) {
+            Text(
+              text = "${summary.completedCount}/${summary.totalStops}",
+              style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+              fontWeight = FontWeight.Bold,
+              color = spec.primary,
+              modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+            )
+          }
+        }
+      }
+    }
+  }
+  }
+}
+
+@Composable
+fun RouteGroupSectionHeader(
+  route: DeliveryRoute,
+  completedCount: Int,
+  totalCount: Int,
+  onSelectRoute: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val spec = RouteColorPalette.specForIndex(route.colorIndex)
+  val vehicleSummary = parseVehicleSummary(route.vehicle)
+  Surface(
+    color = spec.primary.copy(alpha = 0.10f),
+    shape = RoundedCornerShape(10.dp),
+    border = BorderStroke(1.dp, spec.primary.copy(alpha = 0.35f)),
+    modifier = modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(10.dp))
+      .clickable(onClick = onSelectRoute)
+      .testTag("transport_route_group_${route.id}"),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 10.dp, vertical = 7.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Box(
+        modifier = Modifier
+          .size(10.dp)
+          .clip(CircleShape)
+          .background(spec.primary),
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = route.name,
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = "${vehicleSummary.modelName} • ${route.driverName}",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Surface(
+        color = spec.primary,
+        shape = RoundedCornerShape(999.dp),
+      ) {
+        Text(
+          text = "$completedCount/$totalCount • Focus",
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+          color = spec.contrastInk,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+      }
+    }
   }
 }

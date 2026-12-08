@@ -55,6 +55,7 @@ import com.example.data.model.RoutesCatalog
 import com.example.data.model.Shop
 import com.example.data.remote.NavigationRouteResult
 import com.example.data.remote.OsrmRoutingClient
+import com.example.ui.components.StandardRouteDropdown
 import com.example.ui.components.fetchCurrentDeviceLocation
 import com.example.ui.components.hasLocationPermission
 import com.example.ui.components.haversineDistanceMeters
@@ -80,20 +81,26 @@ fun TransportScreen(
   val context = LocalContext.current
 
   var selectedRouteId by rememberSaveable {
-    mutableStateOf(
-      routes.firstOrNull { it.isActive }?.id
-        ?: routes.firstOrNull()?.id
-        ?: RoutesCatalog.R01_KANNUR_BANGALORE
-    )
+    mutableStateOf(RoutesCatalog.ALL)
   }
   LaunchedEffect(routes) {
-    if (routes.isNotEmpty() && routes.none { it.id == selectedRouteId }) {
-      selectedRouteId = routes.firstOrNull { it.isActive }?.id ?: routes.first().id
+    if (
+      routes.isNotEmpty() &&
+      selectedRouteId != RoutesCatalog.ALL &&
+      selectedRouteId != RoutesCatalog.UNALLOCATED &&
+      routes.none { it.id == selectedRouteId }
+    ) {
+      selectedRouteId = RoutesCatalog.ALL
     }
   }
 
   val activeRoute = remember(routes, selectedRouteId) {
-    routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
+    when {
+      selectedRouteId == RoutesCatalog.UNALLOCATED -> null
+      selectedRouteId == RoutesCatalog.ALL && routes.size == 1 -> routes.single()
+      selectedRouteId == RoutesCatalog.ALL -> null
+      else -> routes.firstOrNull { it.id == selectedRouteId }
+    }
   }
 
   var selectedFilter by rememberSaveable { mutableStateOf(TransportStopFilter.ALL) }
@@ -102,8 +109,7 @@ fun TransportScreen(
   var useShortestPath by rememberSaveable { mutableStateOf(true) }
   var selectedPinShopId by rememberSaveable { mutableStateOf<String?>(null) }
 
-  var showRouteSelectorSheet by remember { mutableStateOf(false) }
-  var showEditVehicleSheet by remember { mutableStateOf(false) }
+  var routePendingVehicleEdit by remember { mutableStateOf<DeliveryRoute?>(null) }
   var showDirectionsSheet by remember { mutableStateOf(false) }
   var isFullscreenNav by rememberSaveable { mutableStateOf(false) }
   var stopPendingPodDialog by remember { mutableStateOf<TransportStopItem?>(null) }
@@ -174,6 +180,8 @@ fun TransportScreen(
 
   val planState = remember(
     activeRoute,
+    selectedRouteId,
+    routes,
     shops,
     orders,
     locallyCompletedShopIds,
@@ -193,14 +201,20 @@ fun TransportScreen(
       userLatitude = userLat,
       userLongitude = userLng,
       useShortestPath = useShortestPath,
+      selectedRouteId = selectedRouteId,
+      allRoutes = routes,
     )
   }
 
   // Recompute sequential OSRM route whenever stops change or driver moves >= 35 meters
-  val stopCoordsKey = remember(planState.upcomingStops) {
-    planState.upcomingStops.joinToString(";") { "${it.shop.id}:${it.shop.latitude},${it.shop.longitude}" }
+  val stopCoordsKey = remember(planState.upcomingStops, planState.isAllRoutesMode, planState.isUnallocatedMode) {
+    planState.upcomingStops.joinToString(";") { "${it.routeId}:${it.shop.id}:${it.shop.latitude},${it.shop.longitude}" }
   }
-  LaunchedEffect(stopCoordsKey, userLat, userLng) {
+  LaunchedEffect(stopCoordsKey, userLat, userLng, planState.isAllRoutesMode, planState.isUnallocatedMode) {
+    if (planState.isAllRoutesMode || planState.isUnallocatedMode) {
+      routeGeometry = null
+      return@LaunchedEffect
+    }
     val curLat = userLat
     val curLng = userLng
     val movedEnough = curLat == null || curLng == null ||
@@ -219,7 +233,11 @@ fun TransportScreen(
   }
 
   // Force recompute immediately when the active stop sequence changes even if GPS hasn't moved
-  LaunchedEffect(stopCoordsKey) {
+  LaunchedEffect(stopCoordsKey, planState.isAllRoutesMode, planState.isUnallocatedMode) {
+    if (planState.isAllRoutesMode || planState.isUnallocatedMode) {
+      routeGeometry = null
+      return@LaunchedEffect
+    }
     routeGeometry = OsrmRoutingClient.computeSequentialRoute(
       waypoints = planState.orderedWaypointsForMap,
       hasUserOrigin = planState.hasUserOriginForRouting,
@@ -269,7 +287,7 @@ fun TransportScreen(
   }
 
   val completeStopAction: (TransportStopItem, String) -> Unit = { stop, podNote ->
-    val activeTarget = planState.activeTargetStop
+    val activeTarget = planState.activeTargetForRoute(stop.routeId)
     when {
       stop.isCompleted || locallyCompletedShopIds.contains(stop.shop.id) -> {
         stopPendingPodDialog = null
@@ -285,7 +303,9 @@ fun TransportScreen(
       }
       else -> {
         stopPendingPodDialog = null
-        val nextTarget = planState.upcomingStops.firstOrNull { it.shop.id != stop.shop.id }
+        val nextTarget = planState.upcomingStops.firstOrNull {
+          it.routeId == stop.routeId && it.shop.id != stop.shop.id
+        } ?: planState.upcomingStops.firstOrNull { it.shop.id != stop.shop.id }
         localPodNotesByShopId = localPodNotesByShopId + (stop.shop.id to podNote)
         locallyCompletedShopIds = locallyCompletedShopIds + stop.shop.id
         val distinctOrders = stop.activeOrders.distinctBy { it.id.ifBlank { it.orderCode } }
@@ -340,6 +360,14 @@ fun TransportScreen(
   }
 
   if (isFullscreenNav) {
+    val fullscreenFocusedRouteId = selectedPinShopId
+      ?.let { selId -> planState.stops.firstOrNull { it.shop.id == selId }?.routeId }
+    val fullscreenActiveTarget = if (planState.isAllRoutesMode && fullscreenFocusedRouteId != null) {
+      planState.activeTargetForRoute(fullscreenFocusedRouteId) ?: planState.activeTargetStop
+    } else {
+      planState.activeTargetStop
+    }
+
     FullscreenNavigationOverlay(
       planState = planState,
       routeGeometry = routeGeometry,
@@ -371,7 +399,7 @@ fun TransportScreen(
       onOpenExternalMapsClick = {
         launchExternalGoogleMapsNavigation(
           context = context,
-          activeStop = planState.activeTargetStop,
+          activeStop = fullscreenActiveTarget,
           upcomingStops = planState.upcomingStops,
           userLatitude = userLat,
           userLongitude = userLng,
@@ -380,7 +408,7 @@ fun TransportScreen(
       onOpenStopExternalMapsClick = { focusedStop ->
         launchExternalGoogleMapsNavigation(
           context = context,
-          activeStop = planState.activeTargetStop,
+          activeStop = fullscreenActiveTarget,
           upcomingStops = planState.upcomingStops,
           userLatitude = userLat,
           userLongitude = userLng,
@@ -388,23 +416,21 @@ fun TransportScreen(
         )
       },
       onMarkActiveDeliveredClick = {
-        val active = planState.activeTargetStop
-        if (active != null && !active.isCompleted && !locallyCompletedShopIds.contains(active.shop.id)) {
-          if (active.isReadyToCompleteDelivery) {
-            stopPendingPodDialog = active
+        if (fullscreenActiveTarget != null && !fullscreenActiveTarget.isCompleted && !locallyCompletedShopIds.contains(fullscreenActiveTarget.shop.id)) {
+          if (fullscreenActiveTarget.isReadyToCompleteDelivery) {
+            stopPendingPodDialog = fullscreenActiveTarget
           } else {
-            confirmArrivedAction(active)
+            confirmArrivedAction(fullscreenActiveTarget)
           }
         }
       },
       onConfirmArrivedClick = {
-        val active = planState.activeTargetStop
-        if (active != null && !active.isCompleted && !locallyCompletedShopIds.contains(active.shop.id)) {
-          confirmArrivedAction(active)
+        if (fullscreenActiveTarget != null && !fullscreenActiveTarget.isCompleted && !locallyCompletedShopIds.contains(fullscreenActiveTarget.shop.id)) {
+          confirmArrivedAction(fullscreenActiveTarget)
         }
       },
-      isRedirectingToNextStop = planState.activeTargetStop?.shop?.id != null &&
-        redirectedToStopId == planState.activeTargetStop?.shop?.id,
+      isRedirectingToNextStop = fullscreenActiveTarget?.shop?.id != null &&
+        redirectedToStopId == fullscreenActiveTarget.shop.id,
       modifier = modifier,
     )
   } else {
@@ -444,7 +470,8 @@ fun TransportScreen(
               if (next != null) {
                 onShowFeedback("${planState.pendingCount} pending • Next: Stop ${next.formattedStopNum} (${next.shortShopName})")
               } else {
-                onShowFeedback("All ${planState.totalStops} stops completed on ${activeRoute?.name ?: "route"}")
+                val scopeLabel = activeRoute?.name ?: if (planState.isAllRoutesMode) "all routes" else "route"
+                onShowFeedback("All ${planState.totalStops} stops completed on $scopeLabel")
               }
             },
             onProfileSyncClick = onOpenSyncServers,
@@ -454,10 +481,17 @@ fun TransportScreen(
 
         item(key = "route_trigger") {
           Box(modifier = Modifier.padding(horizontal = 10.dp)) {
-            ActiveRouteTriggerCard(
-              route = activeRoute,
-              stopCount = planState.totalStops,
-              onClick = { showRouteSelectorSheet = true },
+            StandardRouteDropdown(
+              selectedRoute = selectedRouteId,
+              routes = routes,
+              onRouteSelected = { routeId ->
+                selectedRouteId = routeId
+                selectedPinShopId = null
+                redirectedToStopId = null
+                followUserLocation = false
+                fitBoundsTrigger++
+              },
+              fieldTestTag = "transport_route_selector",
             )
           }
         }
@@ -467,9 +501,18 @@ fun TransportScreen(
             VehicleProgressCard(
               planState = planState,
               onEditVehicleClick = if (activeRoute != null) {
-                { showEditVehicleSheet = true }
+                { routePendingVehicleEdit = activeRoute }
               } else {
                 null
+              },
+              onEditRouteClick = { routeToEdit ->
+                routePendingVehicleEdit = routeToEdit
+              },
+              onSelectRouteClick = { routeId ->
+                selectedRouteId = routeId
+                selectedPinShopId = null
+                followUserLocation = false
+                fitBoundsTrigger++
               },
             )
           }
@@ -540,6 +583,21 @@ fun TransportScreen(
           }
         }
 
+        if (planState.isAllRoutesMode && planState.fleetSummaries.isNotEmpty()) {
+          item(key = "all_routes_legend") {
+            AllRoutesLegendStrip(
+              fleetSummaries = planState.fleetSummaries,
+              onSelectRoute = { routeId ->
+                selectedRouteId = routeId
+                selectedPinShopId = null
+                followUserLocation = false
+                fitBoundsTrigger++
+              },
+              modifier = Modifier.padding(horizontal = 10.dp),
+            )
+          }
+        }
+
         if (planState.totalStops == 0) {
           item(key = "empty_route_card") {
             Surface(
@@ -563,7 +621,11 @@ fun TransportScreen(
                   modifier = Modifier.size(34.dp),
                 )
                 Text(
-                  text = "No active shops assigned to ${activeRoute?.name ?: "this route"}",
+                  text = when {
+                    planState.isAllRoutesMode -> "No active shops assigned across routes"
+                    planState.isUnallocatedMode -> "No unassigned shops pending"
+                    else -> "No active shops assigned to ${activeRoute?.name ?: "this route"}"
+                  },
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.Bold,
                   color = MaterialTheme.colorScheme.onSurface,
@@ -637,54 +699,127 @@ fun TransportScreen(
             }
           }
 
-          items(
-            items = filteredUpcoming,
-            key = { "up_${it.shop.id}" },
-            contentType = { "upcoming_stop" },
-          ) { stop ->
-            Box(modifier = Modifier.padding(horizontal = 10.dp)) {
-              UpcomingStopCard(
-                stop = stop,
-                isSelected = selectedPinShopId == stop.shop.id,
-                activeTargetStopNumber = planState.activeTargetStop?.stopNumber,
-                onCardClick = {
-                  selectedPinShopId = stop.shop.id
-                  followUserLocation = false
-                  focusShopTrigger++
-                },
-                onCallShop = { openDialer(context, stop.shop.phone) },
-                onConfirmArrived = {
-                  val activeTarget = planState.activeTargetStop
-                  if (stop.isActiveTarget && activeTarget?.shop?.id == stop.shop.id) {
-                    confirmArrivedAction(stop)
-                  }
-                },
-                onMarkDelivered = {
-                  val activeTarget = planState.activeTargetStop
-                  if (
-                    stop.isActiveTarget &&
-                    activeTarget?.shop?.id == stop.shop.id &&
-                    stop.isReadyToCompleteDelivery &&
-                    !stop.isCompleted &&
-                    !locallyCompletedShopIds.contains(stop.shop.id)
-                  ) {
-                    stopPendingPodDialog = stop
-                  } else if (stop.isActiveTarget && !stop.isReadyToCompleteDelivery) {
-                    confirmArrivedAction(stop)
-                  } else if (activeTarget != null) {
-                    selectedPinShopId = activeTarget.shop.id
-                    onShowFeedback("Deliver in sequence: complete Stop ${activeTarget.formattedStopNum} (${activeTarget.shortShopName}) first.")
-                  }
-                },
-                onFocusActiveStop = {
-                  val activeTarget = planState.activeTargetStop
-                  if (activeTarget != null) {
-                    selectedPinShopId = activeTarget.shop.id
+          if (planState.isAllRoutesMode) {
+            val groupedUpcoming = planState.fleetSummaries.mapNotNull { summary ->
+              val routeStops = filteredUpcoming.filter { it.routeId == summary.route.id }
+              if (routeStops.isEmpty()) null else summary to routeStops
+            }
+            groupedUpcoming.forEach { (summary, routeStops) ->
+              item(key = "up_group_${summary.route.id}", contentType = "route_group_header") {
+                Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
+                  RouteGroupSectionHeader(
+                    route = summary.route,
+                    completedCount = summary.completedCount,
+                    totalCount = summary.totalStops,
+                    onSelectRoute = {
+                      selectedRouteId = summary.route.id
+                      selectedPinShopId = null
+                      followUserLocation = false
+                      fitBoundsTrigger++
+                    },
+                  )
+                }
+              }
+              items(
+                items = routeStops,
+                key = { "up_${it.routeId}_${it.shop.id}" },
+                contentType = { "upcoming_stop" },
+              ) { stop ->
+                val routeActiveTarget = planState.activeTargetForRoute(stop.routeId)
+                Box(modifier = Modifier.padding(horizontal = 10.dp)) {
+                  UpcomingStopCard(
+                    stop = stop,
+                    isSelected = selectedPinShopId == stop.shop.id,
+                    activeTargetStopNumber = routeActiveTarget?.stopNumber,
+                    onCardClick = {
+                      selectedPinShopId = stop.shop.id
+                      followUserLocation = false
+                      focusShopTrigger++
+                    },
+                    onCallShop = { openDialer(context, stop.shop.phone) },
+                    onConfirmArrived = {
+                      if (stop.isActiveTarget && routeActiveTarget?.shop?.id == stop.shop.id) {
+                        confirmArrivedAction(stop)
+                      }
+                    },
+                    onMarkDelivered = {
+                      if (
+                        stop.isActiveTarget &&
+                        routeActiveTarget?.shop?.id == stop.shop.id &&
+                        stop.isReadyToCompleteDelivery &&
+                        !stop.isCompleted &&
+                        !locallyCompletedShopIds.contains(stop.shop.id)
+                      ) {
+                        stopPendingPodDialog = stop
+                      } else if (stop.isActiveTarget && !stop.isReadyToCompleteDelivery) {
+                        confirmArrivedAction(stop)
+                      } else if (routeActiveTarget != null) {
+                        selectedPinShopId = routeActiveTarget.shop.id
+                        onShowFeedback("Deliver in sequence: complete Stop ${routeActiveTarget.formattedStopNum} (${routeActiveTarget.shortShopName}) first.")
+                      }
+                    },
+                    onFocusActiveStop = {
+                      if (routeActiveTarget != null) {
+                        selectedPinShopId = routeActiveTarget.shop.id
+                        focusShopTrigger++
+                        onShowFeedback("Deliver in sequence: Stop ${routeActiveTarget.formattedStopNum} (${routeActiveTarget.shortShopName}) is next.")
+                      }
+                    },
+                    tagPrefix = "${stop.routeId}_",
+                  )
+                }
+              }
+            }
+          } else {
+            items(
+              items = filteredUpcoming,
+              key = { "up_${it.routeId}_${it.shop.id}" },
+              contentType = { "upcoming_stop" },
+            ) { stop ->
+              Box(modifier = Modifier.padding(horizontal = 10.dp)) {
+                UpcomingStopCard(
+                  stop = stop,
+                  isSelected = selectedPinShopId == stop.shop.id,
+                  activeTargetStopNumber = planState.activeTargetStop?.stopNumber,
+                  onCardClick = {
+                    selectedPinShopId = stop.shop.id
+                    followUserLocation = false
                     focusShopTrigger++
-                    onShowFeedback("Deliver in sequence: Stop ${activeTarget.formattedStopNum} (${activeTarget.shortShopName}) is next.")
-                  }
-                },
-              )
+                  },
+                  onCallShop = { openDialer(context, stop.shop.phone) },
+                  onConfirmArrived = {
+                    val activeTarget = planState.activeTargetStop
+                    if (stop.isActiveTarget && activeTarget?.shop?.id == stop.shop.id) {
+                      confirmArrivedAction(stop)
+                    }
+                  },
+                  onMarkDelivered = {
+                    val activeTarget = planState.activeTargetStop
+                    if (
+                      stop.isActiveTarget &&
+                      activeTarget?.shop?.id == stop.shop.id &&
+                      stop.isReadyToCompleteDelivery &&
+                      !stop.isCompleted &&
+                      !locallyCompletedShopIds.contains(stop.shop.id)
+                    ) {
+                      stopPendingPodDialog = stop
+                    } else if (stop.isActiveTarget && !stop.isReadyToCompleteDelivery) {
+                      confirmArrivedAction(stop)
+                    } else if (activeTarget != null) {
+                      selectedPinShopId = activeTarget.shop.id
+                      onShowFeedback("Deliver in sequence: complete Stop ${activeTarget.formattedStopNum} (${activeTarget.shortShopName}) first.")
+                    }
+                  },
+                  onFocusActiveStop = {
+                    val activeTarget = planState.activeTargetStop
+                    if (activeTarget != null) {
+                      selectedPinShopId = activeTarget.shop.id
+                      focusShopTrigger++
+                      onShowFeedback("Deliver in sequence: Stop ${activeTarget.formattedStopNum} (${activeTarget.shortShopName}) is next.")
+                    }
+                  },
+                )
+              }
             }
           }
         }
@@ -719,20 +854,61 @@ fun TransportScreen(
             }
           }
 
-          items(
-            items = filteredDelivered,
-            key = { "done_${it.shop.id}" },
-            contentType = { "delivered_stop" },
-          ) { stop ->
-            Box(modifier = Modifier.padding(horizontal = 10.dp)) {
-              DeliveredStopCard(
-                stop = stop,
-                onClick = {
-                  selectedPinShopId = stop.shop.id
-                  followUserLocation = false
-                  focusShopTrigger++
-                },
-              )
+          if (planState.isAllRoutesMode) {
+            val groupedDelivered = planState.fleetSummaries.mapNotNull { summary ->
+              val routeStops = filteredDelivered.filter { it.routeId == summary.route.id }
+              if (routeStops.isEmpty()) null else summary to routeStops
+            }
+            groupedDelivered.forEach { (summary, routeStops) ->
+              item(key = "done_group_${summary.route.id}", contentType = "route_group_header") {
+                Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
+                  RouteGroupSectionHeader(
+                    route = summary.route,
+                    completedCount = summary.completedCount,
+                    totalCount = summary.totalStops,
+                    onSelectRoute = {
+                      selectedRouteId = summary.route.id
+                      selectedPinShopId = null
+                      followUserLocation = false
+                      fitBoundsTrigger++
+                    },
+                  )
+                }
+              }
+              items(
+                items = routeStops,
+                key = { "done_${it.routeId}_${it.shop.id}" },
+                contentType = { "delivered_stop" },
+              ) { stop ->
+                Box(modifier = Modifier.padding(horizontal = 10.dp)) {
+                  DeliveredStopCard(
+                    stop = stop,
+                    onClick = {
+                      selectedPinShopId = stop.shop.id
+                      followUserLocation = false
+                      focusShopTrigger++
+                    },
+                    tagPrefix = "${stop.routeId}_",
+                  )
+                }
+              }
+            }
+          } else {
+            items(
+              items = filteredDelivered,
+              key = { "done_${it.routeId}_${it.shop.id}" },
+              contentType = { "delivered_stop" },
+            ) { stop ->
+              Box(modifier = Modifier.padding(horizontal = 10.dp)) {
+                DeliveredStopCard(
+                  stop = stop,
+                  onClick = {
+                    selectedPinShopId = stop.shop.id
+                    followUserLocation = false
+                    focusShopTrigger++
+                  },
+                )
+              }
             }
           }
         }
@@ -784,59 +960,48 @@ fun TransportScreen(
         }
       }
 
+      val focusedRouteId = selectedPinShopId
+        ?.let { selId -> planState.stops.firstOrNull { it.shop.id == selId }?.routeId }
+      val dockActiveStop = if (planState.isAllRoutesMode && focusedRouteId != null) {
+        planState.activeTargetForRoute(focusedRouteId) ?: planState.activeTargetStop
+      } else {
+        planState.activeTargetStop
+      }
+      val dockRoute = routes.firstOrNull { it.id == dockActiveStop?.routeId } ?: activeRoute
+
       TransportActionDock(
-        activeStop = planState.activeTargetStop,
+        activeStop = dockActiveStop,
+        isAllRoutesMode = planState.isAllRoutesMode,
+        totalStops = planState.totalStops,
         onCallDispatchClick = {
-          val phone = activeRoute?.driverPhone?.takeIf { it.isNotBlank() }
-            ?: planState.activeTargetStop?.shop?.phone.orEmpty()
+          val phone = dockRoute?.driverPhone?.takeIf { it.isNotBlank() }
+            ?: dockActiveStop?.shop?.phone.orEmpty()
           openDialer(context, phone)
         },
         onNavigatePrimaryClick = {
-          val target = planState.activeTargetStop
+          val target = dockActiveStop
           selectedPinShopId = target?.shop?.id
           redirectedToStopId = target?.shop?.id
           focusShopTrigger++
           requestOrRecenterGps(true)
         },
         onConfirmArrivedClick = {
-          val active = planState.activeTargetStop
-          if (active != null && !active.isCompleted && !locallyCompletedShopIds.contains(active.shop.id)) {
-            confirmArrivedAction(active)
+          if (dockActiveStop != null && !dockActiveStop.isCompleted && !locallyCompletedShopIds.contains(dockActiveStop.shop.id)) {
+            confirmArrivedAction(dockActiveStop)
           }
         },
         onCompleteStopClick = {
-          val active = planState.activeTargetStop
-          if (active != null && !active.isCompleted && !locallyCompletedShopIds.contains(active.shop.id)) {
-            if (active.isReadyToCompleteDelivery) {
-              stopPendingPodDialog = active
+          if (dockActiveStop != null && !dockActiveStop.isCompleted && !locallyCompletedShopIds.contains(dockActiveStop.shop.id)) {
+            if (dockActiveStop.isReadyToCompleteDelivery) {
+              stopPendingPodDialog = dockActiveStop
             } else {
-              confirmArrivedAction(active)
+              confirmArrivedAction(dockActiveStop)
             }
           }
         },
         modifier = Modifier.align(Alignment.BottomCenter),
       )
     }
-  }
-
-  if (showRouteSelectorSheet) {
-    SelectRouteBottomSheet(
-      routes = routes,
-      selectedRouteId = activeRoute?.id ?: selectedRouteId,
-      allShops = shops,
-      onSelectRoute = { route ->
-        selectedRouteId = route.id
-        selectedPinShopId = null
-        showRouteSelectorSheet = false
-        followUserLocation = false
-        fitBoundsTrigger++
-      },
-      onManageRoutePlanning = {
-        showRouteSelectorSheet = false
-        onNavigateToRoutes()
-      },
-      onDismiss = { showRouteSelectorSheet = false },
-    )
   }
 
   if (showDirectionsSheet) {
@@ -881,8 +1046,7 @@ fun TransportScreen(
     )
   }
 
-  val editableRoute = activeRoute
-  if (showEditVehicleSheet && editableRoute != null) {
+  routePendingVehicleEdit?.let { editableRoute ->
     val usedColors = remember(routes, editableRoute) {
       routes.filter { it.id != editableRoute.id }.map { it.colorIndex }.toSet()
     }
@@ -894,10 +1058,10 @@ fun TransportScreen(
       usedColorIndices = usedColors,
       assignedCratesCount = assignedCrates,
       nextRouteNumber = routes.size + 1,
-      onDismiss = { showEditVehicleSheet = false },
+      onDismiss = { routePendingVehicleEdit = null },
       onSaveRoute = { savedRoute ->
         onSaveRoute(savedRoute, "Updated vehicle details for ${savedRoute.name}")
-        showEditVehicleSheet = false
+        routePendingVehicleEdit = null
       },
     )
   }

@@ -41,6 +41,9 @@ data class TransportStopItem(
   val podNote: String,
   val hasArrivedByGps: Boolean = false,
   val isManualArrivalConfirmed: Boolean = false,
+  val routeId: String = shop.routeId,
+  val routeName: String = "",
+  val routeColorIndex: Int = 0,
 ) {
   val formattedStopNum: String
     get() = String.format(Locale.US, "%02d", stopNumber)
@@ -58,6 +61,18 @@ data class TransportStopItem(
       .ifBlank { shop.name }
 }
 
+data class TransportRouteFleetSummary(
+  val route: DeliveryRoute,
+  val vehicleSummary: VehicleSummary,
+  val stops: List<TransportStopItem>,
+  val activeTargetStop: TransportStopItem?,
+  val totalStops: Int,
+  val completedCount: Int,
+  val pendingCount: Int,
+  val completionPercent: Int,
+  val cashToCollect: Double,
+)
+
 data class TransportRoutePlanState(
   val selectedRoute: DeliveryRoute?,
   val stops: List<TransportStopItem>,
@@ -73,7 +88,17 @@ data class TransportRoutePlanState(
   val orderedWaypointsForMap: List<Pair<Double, Double>>,
   val hasUserOriginForRouting: Boolean,
   val isShortestPathMode: Boolean = true,
-)
+  val selectedRouteId: String = selectedRoute?.id ?: RoutesCatalog.ALL,
+  val isAllRoutesMode: Boolean = false,
+  val isUnallocatedMode: Boolean = false,
+  val fleetSummaries: List<TransportRouteFleetSummary> = emptyList(),
+) {
+  fun activeTargetForRoute(targetRouteId: String): TransportStopItem? {
+    if (!isAllRoutesMode) return activeTargetStop
+    return fleetSummaries.firstOrNull { it.route.id == targetRouteId }?.activeTargetStop
+      ?: activeTargetStop
+  }
+}
 
 data class VehicleSummary(
   val modelName: String,
@@ -287,9 +312,161 @@ fun buildTransportRoutePlanState(
   userLatitude: Double? = null,
   userLongitude: Double? = null,
   useShortestPath: Boolean = true,
+  selectedRouteId: String = route?.id ?: RoutesCatalog.ALL,
+  allRoutes: List<DeliveryRoute> = listOfNotNull(route),
+): TransportRoutePlanState {
+  val uniqueOrders = allOrders.distinctBy { it.id.ifBlank { it.orderCode } }
+
+  if (route != null) {
+    return buildSingleRoutePlanState(
+      route = route,
+      selectedRouteId = selectedRouteId,
+      isUnallocatedMode = false,
+      allShops = allShops,
+      uniqueOrders = uniqueOrders,
+      locallyCompletedShopIds = locallyCompletedShopIds,
+      localPodNotesByShopId = localPodNotesByShopId,
+      arrivedShopIds = arrivedShopIds,
+      userLatitude = userLatitude,
+      userLongitude = userLongitude,
+      useShortestPath = useShortestPath,
+    )
+  }
+
+  if (selectedRouteId == RoutesCatalog.UNALLOCATED) {
+    return buildSingleRoutePlanState(
+      route = null,
+      selectedRouteId = RoutesCatalog.UNALLOCATED,
+      isUnallocatedMode = true,
+      allShops = allShops,
+      uniqueOrders = uniqueOrders,
+      locallyCompletedShopIds = locallyCompletedShopIds,
+      localPodNotesByShopId = localPodNotesByShopId,
+      arrivedShopIds = arrivedShopIds,
+      userLatitude = userLatitude,
+      userLongitude = userLongitude,
+      useShortestPath = useShortestPath,
+    )
+  }
+
+  if (selectedRouteId != RoutesCatalog.ALL) {
+    val matchedRoute = allRoutes.firstOrNull { it.id == selectedRouteId }
+    return buildSingleRoutePlanState(
+      route = matchedRoute,
+      selectedRouteId = selectedRouteId,
+      isUnallocatedMode = false,
+      allShops = allShops,
+      uniqueOrders = uniqueOrders,
+      locallyCompletedShopIds = locallyCompletedShopIds,
+      localPodNotesByShopId = localPodNotesByShopId,
+      arrivedShopIds = arrivedShopIds,
+      userLatitude = userLatitude,
+      userLongitude = userLongitude,
+      useShortestPath = useShortestPath,
+    )
+  }
+
+  // "ALL ROUTES" with 0 or 1 configured route: keep clean single-route experience
+  if (allRoutes.size <= 1) {
+    return buildSingleRoutePlanState(
+      route = allRoutes.firstOrNull(),
+      selectedRouteId = RoutesCatalog.ALL,
+      isUnallocatedMode = false,
+      allShops = allShops,
+      uniqueOrders = uniqueOrders,
+      locallyCompletedShopIds = locallyCompletedShopIds,
+      localPodNotesByShopId = localPodNotesByShopId,
+      arrivedShopIds = arrivedShopIds,
+      userLatitude = userLatitude,
+      userLongitude = userLongitude,
+      useShortestPath = useShortestPath,
+    )
+  }
+
+  // "ALL ROUTES" multi-route fleet mode: preserve each vehicle's own 1..N sequence & active target
+  val perRouteStates = allRoutes.map { fleetRoute ->
+    buildSingleRoutePlanState(
+      route = fleetRoute,
+      selectedRouteId = fleetRoute.id,
+      isUnallocatedMode = false,
+      allShops = allShops,
+      uniqueOrders = uniqueOrders,
+      locallyCompletedShopIds = locallyCompletedShopIds,
+      localPodNotesByShopId = localPodNotesByShopId,
+      arrivedShopIds = arrivedShopIds,
+      userLatitude = userLatitude,
+      userLongitude = userLongitude,
+      useShortestPath = useShortestPath,
+    )
+  }
+
+  val summaries = perRouteStates.mapNotNull { state ->
+    val r = state.selectedRoute ?: return@mapNotNull null
+    TransportRouteFleetSummary(
+      route = r,
+      vehicleSummary = parseVehicleSummary(r.vehicle),
+      stops = state.stops,
+      activeTargetStop = state.activeTargetStop,
+      totalStops = state.totalStops,
+      completedCount = state.completedCount,
+      pendingCount = state.pendingCount,
+      completionPercent = state.completionPercent,
+      cashToCollect = state.cashToCollect,
+    )
+  }
+
+  val combinedStops = perRouteStates.flatMap { it.stops }
+  val combinedUpcoming = perRouteStates.flatMap { it.upcomingStops }
+  val combinedDelivered = perRouteStates.flatMap { it.deliveredStops }
+  val primaryActiveTarget = perRouteStates.firstNotNullOfOrNull { it.activeTargetStop }
+  val totalCount = combinedStops.size
+  val doneCount = combinedDelivered.size
+  val pendingCount = combinedUpcoming.size
+  val pct = if (totalCount > 0) ((doneCount * 100) / totalCount) else 0
+  val totalCash = combinedUpcoming.sumOf { it.totalAmountToCollect }
+  val activeRouteCount = summaries.count { it.pendingCount > 0 }.takeIf { it > 0 } ?: summaries.size
+
+  return TransportRoutePlanState(
+    selectedRoute = null,
+    stops = combinedStops,
+    activeTargetStop = primaryActiveTarget,
+    upcomingStops = combinedUpcoming,
+    deliveredStops = combinedDelivered,
+    totalStops = totalCount,
+    completedCount = doneCount,
+    pendingCount = pendingCount,
+    completionPercent = pct,
+    cashToCollect = totalCash,
+    estimatedFinishText = "$activeRouteCount Fleet Active",
+    orderedWaypointsForMap = emptyList(),
+    hasUserOriginForRouting = false,
+    isShortestPathMode = useShortestPath,
+    selectedRouteId = RoutesCatalog.ALL,
+    isAllRoutesMode = true,
+    isUnallocatedMode = false,
+    fleetSummaries = summaries,
+  )
+}
+
+private fun buildSingleRoutePlanState(
+  route: DeliveryRoute?,
+  selectedRouteId: String,
+  isUnallocatedMode: Boolean,
+  allShops: List<Shop>,
+  uniqueOrders: List<OrderRecord>,
+  locallyCompletedShopIds: Set<String>,
+  localPodNotesByShopId: Map<String, String>,
+  arrivedShopIds: Set<String>,
+  userLatitude: Double?,
+  userLongitude: Double?,
+  useShortestPath: Boolean,
 ): TransportRoutePlanState {
   val routeShops = allShops.filter { shop ->
-    shop.status == ShopStatus.ACTIVE && (route == null || shop.routeId == route.id)
+    shop.status == ShopStatus.ACTIVE && when {
+      isUnallocatedMode -> shop.routeId == RoutesCatalog.UNALLOCATED || shop.routeId.isBlank()
+      route != null -> shop.routeId == route.id
+      else -> true
+    }
   }
   val orderedShops = if (useShortestPath) {
     orderShopsByShortestPath(
@@ -305,7 +482,12 @@ fun buildTransportRoutePlanState(
     userLongitude != null &&
     (userLatitude != 0.0 || userLongitude != 0.0)
 
-  val uniqueOrders = allOrders.distinctBy { it.id.ifBlank { it.orderCode } }
+  val resolvedRouteName = when {
+    isUnallocatedMode -> "Unassigned Queue"
+    route != null -> route.name
+    else -> "All Routes"
+  }
+
   val preliminaryStops = orderedShops.mapIndexed { index, shop ->
     val shopOrders = uniqueOrders.filter { ord ->
       ord.shopId == shop.id ||
@@ -371,6 +553,9 @@ fun buildTransportRoutePlanState(
       podNote = pod,
       hasArrivedByGps = arrivedByGps,
       isManualArrivalConfirmed = arrivedManually,
+      routeId = route?.id ?: shop.routeId,
+      routeName = resolvedRouteName,
+      routeColorIndex = route?.colorIndex ?: 0,
     )
   }
 
@@ -416,6 +601,24 @@ fun buildTransportRoutePlanState(
     "Est: ${etaTimeFormatLocal.get()!!.format(cal.time)}"
   }
 
+  val fleetList = if (route != null) {
+    listOf(
+      TransportRouteFleetSummary(
+        route = route,
+        vehicleSummary = parseVehicleSummary(route.vehicle),
+        stops = finalStops,
+        activeTargetStop = activeStop,
+        totalStops = totalCount,
+        completedCount = doneCount,
+        pendingCount = pendingCount,
+        completionPercent = pct,
+        cashToCollect = cashToCollect,
+      )
+    )
+  } else {
+    emptyList()
+  }
+
   return TransportRoutePlanState(
     selectedRoute = route,
     stops = finalStops,
@@ -431,6 +634,10 @@ fun buildTransportRoutePlanState(
     orderedWaypointsForMap = waypoints,
     hasUserOriginForRouting = hasValidUserGps && pendingCoords.isNotEmpty(),
     isShortestPathMode = useShortestPath,
+    selectedRouteId = selectedRouteId,
+    isAllRoutesMode = false,
+    isUnallocatedMode = isUnallocatedMode,
+    fleetSummaries = fleetList,
   )
 }
 

@@ -320,6 +320,7 @@ fun StandardRouteDropdown(
             onRouteSelected(route)
             expanded = false
           },
+          modifier = Modifier.testTag("${fieldTestTag}_option_$route"),
         )
       }
     }

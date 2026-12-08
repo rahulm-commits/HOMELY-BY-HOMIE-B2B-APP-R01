@@ -124,6 +124,7 @@ data class NavigationMapPin(
   val stopNumber: Int,
   val state: StopPinState,
   val distanceLabel: String = "",
+  val routeColorSpec: RouteColorSpec? = null,
 )
 
 internal data class MapCameraState(
@@ -606,6 +607,7 @@ fun RealOsmMapView(
   focusTopObstructionDp: Float = 0f,
   focusBottomObstructionDp: Float = 0f,
   editingTargetRouteId: String? = null,
+  showAllRouteTracks: Boolean = false,
   onPinSelected: (String) -> Unit = {},
   onMapSurfaceTapped: () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -631,9 +633,16 @@ fun RealOsmMapView(
   val latestOnPinSelected by rememberUpdatedState(onPinSelected)
   val latestOnMapTapped by rememberUpdatedState(onMapSurfaceTapped)
 
-  val preparedData = remember(shops, routes, selectedRouteId, editingTargetRouteId, navigationPins) {
-    if (navigationPins != null) {
+  val preparedData = remember(shops, routes, selectedRouteId, editingTargetRouteId, navigationPins, showAllRouteTracks) {
+    if (navigationPins != null && !showAllRouteTracks) {
       emptyList<PreparedPinRender>() to emptyList()
+    } else if (navigationPins != null && showAllRouteTracks) {
+      emptyList<PreparedPinRender>() to prepareMapRenderData(
+        shops = shops,
+        routes = routes,
+        selectedRouteId = RoutesCatalog.ALL,
+        editingTargetRouteId = null,
+      ).second
     } else {
       prepareMapRenderData(
         shops = shops,
@@ -1151,15 +1160,28 @@ fun RealOsmMapView(
       // 3. Route Polylines (Navigation Mode vs Route Planning Mode)
       if (showPolylines) {
         if (orderedMeasuredNavPins != null) {
-          drawNavigationPolylines(
-            activeLegPolyline = activeLegPolyline,
-            upcomingRoutePolyline = upcomingRoutePolyline,
-            camera = camera,
-            widthPx = w,
-            heightPx = h,
-            worldScale = worldScale,
-            scratch = scratch,
-          )
+          if (measuredTracks.isNotEmpty()) {
+            drawRouteTracks(
+              tracks = measuredTracks,
+              camera = camera,
+              widthPx = w,
+              heightPx = h,
+              worldScale = worldScale,
+              compactPreviewMode = compactPreviewMode,
+              scratch = scratch,
+            )
+          }
+          if (activeLegPolyline.isNotEmpty() || upcomingRoutePolyline.isNotEmpty()) {
+            drawNavigationPolylines(
+              activeLegPolyline = activeLegPolyline,
+              upcomingRoutePolyline = upcomingRoutePolyline,
+              camera = camera,
+              widthPx = w,
+              heightPx = h,
+              worldScale = worldScale,
+              scratch = scratch,
+            )
+          }
         } else {
           drawRouteTracks(
             tracks = measuredTracks,
@@ -2021,20 +2043,25 @@ private fun DrawScope.drawNavigationTargetPin(
     center = center + Offset(0f, 2.dp.toPx()),
   )
 
+  val routeSpec = pin.routeColorSpec
   val fillColor = when {
-    isActive -> SaffronPrimary
     isCompleted -> EmeraldSuccess
+    routeSpec != null -> routeSpec.primary
+    isActive -> SaffronPrimary
     isSelected -> ForestSecondary
     else -> WarmIvorySurfaceVariant
   }
   val textColor = when {
-    isActive || isCompleted || isSelected -> Color.White
+    isCompleted -> Color.White
+    routeSpec != null -> routeSpec.contrastInk
+    isActive || isSelected -> Color.White
     else -> DeepSlateInk
   }
   val borderColor = when {
+    isSelected -> SaffronPrimary
     isActive -> Color.White
-    isSelected -> ForestSecondary
     isCompleted -> Color.White
+    routeSpec != null -> Color.White
     else -> SaffronPrimary.copy(alpha = 0.65f)
   }
 
@@ -2072,20 +2099,26 @@ private fun DrawScope.drawNavigationTargetPin(
 
     if (pillTop >= 2f && pillTop + pillH <= size.height - 2f) {
       val corner = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+      val pillFillColor = when {
+        isCompleted -> EmeraldSuccess.copy(alpha = 0.92f)
+        isSelected -> ForestSecondary
+        routeSpec != null -> routeSpec.primary.copy(alpha = 0.92f)
+        isActive -> SaffronPrimary
+        else -> Color.Black.copy(alpha = 0.78f)
+      }
+      val pillTextColor = when {
+        isCompleted || isSelected || isActive || routeSpec == null -> Color.White
+        else -> routeSpec.contrastInk
+      }
       drawRoundRect(
-        color = when {
-          isActive -> SaffronPrimary
-          isSelected -> ForestSecondary
-          isCompleted -> EmeraldSuccess.copy(alpha = 0.92f)
-          else -> Color.Black.copy(alpha = 0.78f)
-        },
+        color = pillFillColor,
         topLeft = Offset(pillLeft, pillTop),
         size = Size(pillW, pillH),
         cornerRadius = corner,
       )
       drawText(
         textLayoutResult = measured,
-        color = Color.White,
+        color = pillTextColor,
         topLeft = Offset(pillLeft + padH, pillTop + padV),
       )
     }

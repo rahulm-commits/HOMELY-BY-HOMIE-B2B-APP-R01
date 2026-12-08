@@ -405,11 +405,21 @@ class RoutePlanningTest {
     }
 
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("transport_vehicle_details_card").assertIsDisplayed()
     composeTestRule.onNodeWithText("Eicher Pro 2049").assertIsDisplayed()
-    composeTestRule.onNodeWithText("KL-07-BX-4450").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Insulated Reefer").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("transport_vehicle_closed_progress_bar", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("transport_vehicle_details_expanded", useUnmergedTree = true).assertDoesNotExist()
+    composeTestRule.onNodeWithTag("transport_edit_vehicle_button", useUnmergedTree = true).assertDoesNotExist()
 
-    composeTestRule.onNodeWithTag("transport_edit_vehicle_button").performClick()
+    // Click vehicle details card to expand full vehicle, driver, and stop progress details
+    composeTestRule.onNodeWithTag("transport_vehicle_details_card").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("transport_vehicle_details_expanded", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("transport_vehicle_closed_progress_bar", useUnmergedTree = true).assertDoesNotExist()
+    composeTestRule.onNodeWithText("KL-07-BX-4450", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("Insulated Reefer", useUnmergedTree = true).assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("transport_edit_vehicle_button", useUnmergedTree = true).performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("modal_vehicle_number_input").performScrollTo().performTextClearance()
     composeTestRule.onNodeWithTag("modal_vehicle_number_input").performTextInput("KL-11-CC-5566")
@@ -417,6 +427,12 @@ class RoutePlanningTest {
     composeTestRule.waitForIdle()
 
     assertEquals("Eicher Pro 2049 (KL-11-CC-5566) • Insulated Reefer", updatedVehicle)
+
+    // Collapse card again and confirm bottom delivery progress bar returns
+    composeTestRule.onNodeWithTag("transport_vehicle_details_card").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("transport_vehicle_details_expanded", useUnmergedTree = true).assertDoesNotExist()
+    composeTestRule.onNodeWithTag("transport_vehicle_closed_progress_bar", useUnmergedTree = true).assertIsDisplayed()
   }
 
   @Test
