@@ -62,6 +62,10 @@ class HomelyRepository(
       ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
   }
 
+  private fun sanitizeDocId(rawId: String): String {
+    return rawId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "-").trim('-').take(128)
+  }
+
   override fun observeShops(userId: String): Flow<List<Shop>> = flow {
     val path = "users/$userId/shops"
     emitAll(
@@ -286,83 +290,83 @@ class HomelyRepository(
     isUpdate: Boolean,
     awaitServerAck: Boolean = false,
   ): Result<String> {
-    val uid = requireUserId()
-    val shopsCol = db.collection("users").document(uid).collection("shops")
-    val docRef = if (shop.id.isNotBlank()) shopsCol.document(shop.id) else shopsCol.document()
-    val today = todayString()
-
-    val safeLatitude = shop.latitude.takeIf { it.isFinite() } ?: 0.0
-    val safeLongitude = shop.longitude.takeIf { it.isFinite() } ?: 0.0
-
-    val createMap = mapOf(
-      "userId" to uid,
-      "shopCode" to shop.shopCode.trim(),
-      "name" to shop.name.trim(),
-      "ownerName" to shop.ownerName.trim(),
-      "phone" to shop.phone.trim(),
-      "secondaryPhone" to shop.secondaryPhone.trim(),
-      "address" to shop.address.trim(),
-      "pinCode" to shop.pinCode.trim(),
-      "routeId" to shop.routeId,
-      "photoUri" to shop.photoUri,
-      "latitude" to safeLatitude,
-      "longitude" to safeLongitude,
-      "note" to shop.note.trim(),
-      "status" to shop.status,
-      "inquiryStatus" to shop.inquiryStatus,
-      "enquiryDate" to shop.enquiryDate.ifBlank { today },
-      "callDate" to shop.callDate.ifBlank { today },
-      "lastOrderDate" to shop.lastOrderDate,
-      "lastCallDate" to shop.lastCallDate.ifBlank { today },
-      "confirmedPriceNotes" to shop.confirmedPriceNotes.trim(),
-      "mapsLink" to shop.mapsLink.trim(),
-      "addedBy" to shop.addedBy.trim(),
-      "createdAt" to FieldValue.serverTimestamp(),
-      "updatedAt" to FieldValue.serverTimestamp(),
-    )
-
-    val updateMap = mapOf(
-      "shopCode" to shop.shopCode.trim(),
-      "name" to shop.name.trim(),
-      "ownerName" to shop.ownerName.trim(),
-      "phone" to shop.phone.trim(),
-      "secondaryPhone" to shop.secondaryPhone.trim(),
-      "address" to shop.address.trim(),
-      "pinCode" to shop.pinCode.trim(),
-      "routeId" to shop.routeId,
-      "photoUri" to shop.photoUri,
-      "latitude" to safeLatitude,
-      "longitude" to safeLongitude,
-      "note" to shop.note.trim(),
-      "status" to shop.status,
-      "inquiryStatus" to shop.inquiryStatus,
-      "enquiryDate" to shop.enquiryDate.ifBlank { today },
-      "callDate" to shop.callDate.ifBlank { today },
-      "lastOrderDate" to shop.lastOrderDate,
-      "lastCallDate" to shop.lastCallDate,
-      "confirmedPriceNotes" to shop.confirmedPriceNotes.trim(),
-      "mapsLink" to shop.mapsLink.trim(),
-      "addedBy" to shop.addedBy.trim(),
-      "updatedAt" to FieldValue.serverTimestamp(),
-    )
-
+    var pathForLog = "users/unknown/shops"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
-
     return try {
-      val task = if (isUpdate) docRef.update(updateMap) else docRef.set(createMap)
-      val acked = withTimeoutOrNull(waitMs) {
-        task.await()
-        true
-      } ?: false
-      if (awaitServerAck && !acked) {
-        return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
-      }
-      Result.success(docRef.id)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: FirebaseFirestoreException) {
-      if (isUpdate && e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-        return try {
+      val uid = requireUserId()
+      val shopsCol = db.collection("users").document(uid).collection("shops")
+      val safeId = sanitizeDocId(shop.id)
+      val docRef = if (safeId.isNotBlank()) shopsCol.document(safeId) else shopsCol.document()
+      pathForLog = docRef.path
+      val today = todayString()
+
+      val safeLatitude = shop.latitude.takeIf { it.isFinite() } ?: 0.0
+      val safeLongitude = shop.longitude.takeIf { it.isFinite() } ?: 0.0
+
+      val createMap = mapOf(
+        "userId" to uid,
+        "shopCode" to shop.shopCode.trim(),
+        "name" to shop.name.trim(),
+        "ownerName" to shop.ownerName.trim(),
+        "phone" to shop.phone.trim(),
+        "secondaryPhone" to shop.secondaryPhone.trim(),
+        "address" to shop.address.trim(),
+        "pinCode" to shop.pinCode.trim(),
+        "routeId" to shop.routeId,
+        "photoUri" to shop.photoUri,
+        "latitude" to safeLatitude,
+        "longitude" to safeLongitude,
+        "note" to shop.note.trim(),
+        "status" to shop.status,
+        "inquiryStatus" to shop.inquiryStatus,
+        "enquiryDate" to shop.enquiryDate.ifBlank { today },
+        "callDate" to shop.callDate.ifBlank { today },
+        "lastOrderDate" to shop.lastOrderDate,
+        "lastCallDate" to shop.lastCallDate.ifBlank { today },
+        "confirmedPriceNotes" to shop.confirmedPriceNotes.trim(),
+        "mapsLink" to shop.mapsLink.trim(),
+        "addedBy" to shop.addedBy.trim(),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+
+      val updateMap = mapOf(
+        "shopCode" to shop.shopCode.trim(),
+        "name" to shop.name.trim(),
+        "ownerName" to shop.ownerName.trim(),
+        "phone" to shop.phone.trim(),
+        "secondaryPhone" to shop.secondaryPhone.trim(),
+        "address" to shop.address.trim(),
+        "pinCode" to shop.pinCode.trim(),
+        "routeId" to shop.routeId,
+        "photoUri" to shop.photoUri,
+        "latitude" to safeLatitude,
+        "longitude" to safeLongitude,
+        "note" to shop.note.trim(),
+        "status" to shop.status,
+        "inquiryStatus" to shop.inquiryStatus,
+        "enquiryDate" to shop.enquiryDate.ifBlank { today },
+        "callDate" to shop.callDate.ifBlank { today },
+        "lastOrderDate" to shop.lastOrderDate,
+        "lastCallDate" to shop.lastCallDate,
+        "confirmedPriceNotes" to shop.confirmedPriceNotes.trim(),
+        "mapsLink" to shop.mapsLink.trim(),
+        "addedBy" to shop.addedBy.trim(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+
+      val writeResult = try {
+        val task = if (isUpdate) docRef.update(updateMap) else docRef.set(createMap)
+        val acked = withTimeoutOrNull(waitMs) {
+          task.await()
+          true
+        } ?: false
+        if (awaitServerAck && !acked) {
+          return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+        }
+        Result.success(docRef.id)
+      } catch (e: FirebaseFirestoreException) {
+        if (isUpdate && e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
           val acked = withTimeoutOrNull(waitMs) {
             docRef.set(createMap).await()
             true
@@ -370,20 +374,13 @@ class HomelyRepository(
           if (awaitServerAck && !acked) {
             return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
           }
-          Result.success(docRef.id)
-        } catch (nested: Exception) {
-          if (nested is CancellationException) throw nested
-          handleFirestoreError(nested, OperationType.CREATE, docRef.path)
-          Result.failure(nested)
+          return Result.success(docRef.id)
         }
-      }
-      if (!isUpdate && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-        // Document may already exist (createdAt rule blocks .set() overwrite); retry as partial update.
-        val existingDoc = runCatching {
-          withTimeoutOrNull(waitMs) { docRef.get().await() }
-        }.getOrNull()
-        if (existingDoc != null && existingDoc.exists()) {
-          return try {
+        if (!isUpdate && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+          val existingDoc = runCatching {
+            withTimeoutOrNull(waitMs) { docRef.get().await() }
+          }.getOrNull()
+          if (existingDoc != null && existingDoc.exists()) {
             val acked = withTimeoutOrNull(waitMs) {
               docRef.update(updateMap).await()
               true
@@ -391,25 +388,19 @@ class HomelyRepository(
             if (awaitServerAck && !acked) {
               return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
             }
-            Result.success(docRef.id)
-          } catch (nested: Exception) {
-            if (nested is CancellationException) throw nested
-            handleFirestoreError(nested, OperationType.UPDATE, docRef.path)
-            Result.failure(nested)
+            return Result.success(docRef.id)
           }
         }
+        throw e
       }
-      handleFirestoreError(
-        e,
-        if (isUpdate) OperationType.UPDATE else OperationType.CREATE,
-        docRef.path,
-      )
-      Result.failure(e)
+      writeResult
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
       handleFirestoreError(
         e,
         if (isUpdate) OperationType.UPDATE else OperationType.CREATE,
-        docRef.path,
+        pathForLog,
       )
       Result.failure(e)
     }
@@ -477,29 +468,29 @@ class HomelyRepository(
     isUpdate: Boolean,
     awaitServerAck: Boolean = false,
   ): Result<String> {
-    val uid = requireUserId()
-    val routesCol = db.collection("users").document(uid).collection("routes")
-    val safeId = route.id.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "-").trim('-').take(128)
-    val docRef = if (safeId.isNotBlank()) routesCol.document(safeId) else routesCol.document()
-    val createMap = routePayloadMap(uid, route, includeCreatedAt = true)
-    val updateMap = routePayloadMap(uid, route, includeCreatedAt = false)
+    var pathForLog = "users/unknown/routes"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
-
     return try {
-      val task = if (isUpdate) docRef.update(updateMap) else docRef.set(createMap)
-      val acked = withTimeoutOrNull(waitMs) {
-        task.await()
-        true
-      } ?: false
-      if (awaitServerAck && !acked) {
-        return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
-      }
-      Result.success(docRef.id)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: FirebaseFirestoreException) {
-      if (isUpdate && e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-        return try {
+      val uid = requireUserId()
+      val routesCol = db.collection("users").document(uid).collection("routes")
+      val safeId = sanitizeDocId(route.id)
+      val docRef = if (safeId.isNotBlank()) routesCol.document(safeId) else routesCol.document()
+      pathForLog = docRef.path
+      val createMap = routePayloadMap(uid, route, includeCreatedAt = true)
+      val updateMap = routePayloadMap(uid, route, includeCreatedAt = false)
+
+      try {
+        val task = if (isUpdate) docRef.update(updateMap) else docRef.set(createMap)
+        val acked = withTimeoutOrNull(waitMs) {
+          task.await()
+          true
+        } ?: false
+        if (awaitServerAck && !acked) {
+          return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+        }
+        Result.success(docRef.id)
+      } catch (e: FirebaseFirestoreException) {
+        if (isUpdate && e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
           val acked = withTimeoutOrNull(waitMs) {
             docRef.set(createMap).await()
             true
@@ -507,19 +498,13 @@ class HomelyRepository(
           if (awaitServerAck && !acked) {
             return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
           }
-          Result.success(docRef.id)
-        } catch (nested: Exception) {
-          if (nested is CancellationException) throw nested
-          handleFirestoreError(nested, OperationType.CREATE, docRef.path)
-          Result.failure(nested)
+          return Result.success(docRef.id)
         }
-      }
-      if (!isUpdate && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-        val existingDoc = runCatching {
-          withTimeoutOrNull(waitMs) { docRef.get().await() }
-        }.getOrNull()
-        if (existingDoc != null && existingDoc.exists()) {
-          return try {
+        if (!isUpdate && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+          val existingDoc = runCatching {
+            withTimeoutOrNull(waitMs) { docRef.get().await() }
+          }.getOrNull()
+          if (existingDoc != null && existingDoc.exists()) {
             val acked = withTimeoutOrNull(waitMs) {
               docRef.update(updateMap).await()
               true
@@ -527,25 +512,18 @@ class HomelyRepository(
             if (awaitServerAck && !acked) {
               return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
             }
-            Result.success(docRef.id)
-          } catch (nested: Exception) {
-            if (nested is CancellationException) throw nested
-            handleFirestoreError(nested, OperationType.UPDATE, docRef.path)
-            Result.failure(nested)
+            return Result.success(docRef.id)
           }
         }
+        throw e
       }
-      handleFirestoreError(
-        e,
-        if (isUpdate) OperationType.UPDATE else OperationType.CREATE,
-        docRef.path,
-      )
-      Result.failure(e)
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
       handleFirestoreError(
         e,
         if (isUpdate) OperationType.UPDATE else OperationType.CREATE,
-        docRef.path,
+        pathForLog,
       )
       Result.failure(e)
     }
@@ -620,10 +598,14 @@ class HomelyRepository(
     newRouteId: String,
     awaitServerAck: Boolean = true,
   ): Result<Unit> {
-    val uid = requireUserId()
-    val docRef = db.collection("users").document(uid).collection("shops").document(shopId)
+    var pathForLog = "users/unknown/shops/$shopId"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
+      val uid = requireUserId()
+      val safeId = sanitizeDocId(shopId)
+      if (safeId.isBlank()) return Result.failure(IllegalArgumentException("Invalid shop ID"))
+      val docRef = db.collection("users").document(uid).collection("shops").document(safeId)
+      pathForLog = docRef.path
       val task = docRef.update(
         mapOf(
           "routeId" to newRouteId,
@@ -641,7 +623,7 @@ class HomelyRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      handleFirestoreError(e, OperationType.UPDATE, pathForLog)
       Result.failure(e)
     }
   }
@@ -654,10 +636,14 @@ class HomelyRepository(
     newStatus: String,
     awaitServerAck: Boolean = true,
   ): Result<Unit> {
-    val uid = requireUserId()
-    val docRef = db.collection("users").document(uid).collection("shops").document(shopId)
+    var pathForLog = "users/unknown/shops/$shopId"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
+      val uid = requireUserId()
+      val safeId = sanitizeDocId(shopId)
+      if (safeId.isBlank()) return Result.failure(IllegalArgumentException("Invalid shop ID"))
+      val docRef = db.collection("users").document(uid).collection("shops").document(safeId)
+      pathForLog = docRef.path
       val task = docRef.update(
         mapOf(
           "status" to newStatus,
@@ -675,7 +661,7 @@ class HomelyRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      handleFirestoreError(e, OperationType.UPDATE, pathForLog)
       Result.failure(e)
     }
   }
@@ -693,17 +679,21 @@ class HomelyRepository(
     markCalledToday: Boolean = true,
     awaitServerAck: Boolean = true,
   ): Result<Unit> {
-    val uid = requireUserId()
-    val docRef = db.collection("users").document(uid).collection("shops").document(shopId)
-    val updates = mutableMapOf<String, Any>(
-      "inquiryStatus" to inquiryStatus,
-      "updatedAt" to FieldValue.serverTimestamp(),
-    )
-    if (markCalledToday) {
-      updates["lastCallDate"] = todayString()
-    }
+    var pathForLog = "users/unknown/shops/$shopId"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
+      val uid = requireUserId()
+      val safeId = sanitizeDocId(shopId)
+      if (safeId.isBlank()) return Result.failure(IllegalArgumentException("Invalid shop ID"))
+      val docRef = db.collection("users").document(uid).collection("shops").document(safeId)
+      pathForLog = docRef.path
+      val updates = mutableMapOf<String, Any>(
+        "inquiryStatus" to inquiryStatus,
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      if (markCalledToday) {
+        updates["lastCallDate"] = todayString()
+      }
       val task = docRef.update(updates)
       val acked = withTimeoutOrNull(waitMs) {
         task.await()
@@ -716,7 +706,7 @@ class HomelyRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      handleFirestoreError(e, OperationType.UPDATE, pathForLog)
       Result.failure(e)
     }
   }
@@ -743,15 +733,14 @@ class HomelyRepository(
     items: List<Pair<CatalogProduct, Int>>,
     note: String,
   ): Result<String> {
-    val uid = requireUserId()
     val validItems = items.filter { it.second > 0 }
     if (validItems.isEmpty()) {
       return Result.failure(IllegalArgumentException("Select at least one product to place an order."))
     }
-
+    val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
     val ordersCol = db.collection("users").document(uid).collection("orders")
-    val orderDoc = if (orderId.isNotBlank()) ordersCol.document(orderId) else ordersCol.document()
-    val shopDoc = db.collection("users").document(uid).collection("shops").document(shop.id)
+    val safeOrderId = sanitizeDocId(orderId)
+    val orderDoc = if (safeOrderId.isNotBlank()) ordersCol.document(safeOrderId) else ordersCol.document()
     val today = todayString()
     val totalAmount = validItems.sumOf { (prod, qty) -> prod.defaultPrice * qty }
     val itemCount = validItems.sumOf { it.second }
@@ -788,93 +777,71 @@ class HomelyRepository(
     note: String,
     awaitServerAck: Boolean = false,
   ): Result<String> {
-    val uid = requireUserId()
-    val orderDoc = db.collection("users").document(uid).collection("orders").document(orderDocId)
-    val shopDoc = db.collection("users").document(uid).collection("shops").document(shopId)
-    val today = todayString()
-
+    var pathForLog = "users/unknown/orders"
+    val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
-      val batch = db.batch()
-      batch.set(
-        orderDoc,
-        mapOf(
-          "userId" to uid,
-          "orderCode" to orderCode,
-          "shopId" to shopId,
-          "shopCode" to shopCode,
-          "shopName" to shopName,
-          "routeId" to routeId,
-          "status" to status,
-          "totalAmount" to totalAmount,
-          "itemCount" to itemCount,
-          "itemsSummary" to itemsSummary.take(780),
-          "orderDate" to orderDate.ifBlank { today },
-          "note" to note.trim(),
-          "createdAt" to FieldValue.serverTimestamp(),
-          "updatedAt" to FieldValue.serverTimestamp(),
-        ),
+      val uid = requireUserId()
+      val ordersCol = db.collection("users").document(uid).collection("orders")
+      val safeOrderId = sanitizeDocId(orderDocId)
+      val orderDoc = if (safeOrderId.isNotBlank()) ordersCol.document(safeOrderId) else ordersCol.document()
+      pathForLog = orderDoc.path
+      val safeShopId = sanitizeDocId(shopId).ifBlank { "shop_unknown" }
+      val shopDoc = db.collection("users").document(uid).collection("shops").document(safeShopId)
+      val today = todayString()
+      val payload = mapOf(
+        "userId" to uid,
+        "orderCode" to orderCode,
+        "shopId" to safeShopId,
+        "shopCode" to shopCode,
+        "shopName" to shopName,
+        "routeId" to routeId,
+        "status" to status,
+        "totalAmount" to totalAmount,
+        "itemCount" to itemCount,
+        "itemsSummary" to itemsSummary.take(780),
+        "orderDate" to orderDate.ifBlank { today },
+        "note" to note.trim(),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
       )
-      batch.update(
-        shopDoc,
-        mapOf(
-          "inquiryStatus" to InquiryStatus.CONFIRMED,
-          "lastOrderDate" to orderDate.ifBlank { today },
-          "lastCallDate" to today,
-          "updatedAt" to FieldValue.serverTimestamp(),
-        ),
-      )
-      val task = batch.commit()
-      val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
-      val acked = withTimeoutOrNull(waitMs) {
-        task.await()
-        true
-      } ?: false
-      if (awaitServerAck && !acked) {
-        return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
-      }
-      Result.success(orderDoc.id)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: FirebaseFirestoreException) {
-      if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-        // Shop doc may only live on laptop server or not yet on Firestore; write order standalone.
-        return try {
-          val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
+
+      try {
+        val batch = db.batch()
+        batch.set(orderDoc, payload)
+        batch.update(
+          shopDoc,
+          mapOf(
+            "inquiryStatus" to InquiryStatus.CONFIRMED,
+            "lastOrderDate" to orderDate.ifBlank { today },
+            "lastCallDate" to today,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        val acked = withTimeoutOrNull(waitMs) {
+          batch.commit().await()
+          true
+        } ?: false
+        if (awaitServerAck && !acked) {
+          return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+        }
+        Result.success(orderDoc.id)
+      } catch (e: FirebaseFirestoreException) {
+        if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
           val acked = withTimeoutOrNull(waitMs) {
-            orderDoc.set(
-              mapOf(
-                "userId" to uid,
-                "orderCode" to orderCode,
-                "shopId" to shopId,
-                "shopCode" to shopCode,
-                "shopName" to shopName,
-                "routeId" to routeId,
-                "status" to status,
-                "totalAmount" to totalAmount,
-                "itemCount" to itemCount,
-                "itemsSummary" to itemsSummary.take(780),
-                "orderDate" to orderDate.ifBlank { today },
-                "note" to note.trim(),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-              )
-            ).await()
+            orderDoc.set(payload).await()
             true
           } ?: false
           if (awaitServerAck && !acked) {
             return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
           }
-          Result.success(orderDoc.id)
-        } catch (nested: Exception) {
-          if (nested is CancellationException) throw nested
-          handleFirestoreError(nested, OperationType.CREATE, orderDoc.path)
-          Result.failure(nested)
+          return Result.success(orderDoc.id)
         }
+        throw e
       }
-      handleFirestoreError(e, OperationType.CREATE, orderDoc.path)
-      Result.failure(e)
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.CREATE, orderDoc.path)
+      handleFirestoreError(e, OperationType.CREATE, pathForLog)
       Result.failure(e)
     }
   }
@@ -896,17 +863,21 @@ class HomelyRepository(
     note: String? = null,
     awaitServerAck: Boolean = true,
   ): Result<Unit> {
-    val uid = requireUserId()
-    val docRef = db.collection("users").document(uid).collection("orders").document(orderId)
-    val updates = mutableMapOf<String, Any>(
-      "status" to newStatus,
-      "updatedAt" to FieldValue.serverTimestamp(),
-    )
-    if (note != null) {
-      updates["note"] = note.trim().take(500)
-    }
+    var pathForLog = "users/unknown/orders/$orderId"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
+      val uid = requireUserId()
+      val safeId = sanitizeDocId(orderId)
+      if (safeId.isBlank()) return Result.failure(IllegalArgumentException("Invalid order ID"))
+      val docRef = db.collection("users").document(uid).collection("orders").document(safeId)
+      pathForLog = docRef.path
+      val updates = mutableMapOf<String, Any>(
+        "status" to newStatus,
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      if (note != null) {
+        updates["note"] = note.trim().take(500)
+      }
       val task = docRef.update(updates)
       val acked = withTimeoutOrNull(waitMs) {
         task.await()
@@ -919,7 +890,7 @@ class HomelyRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      handleFirestoreError(e, OperationType.UPDATE, pathForLog)
       Result.failure(e)
     }
   }
@@ -951,17 +922,21 @@ class HomelyRepository(
     note: String,
     awaitServerAck: Boolean = true,
   ): Result<Unit> {
-    val uid = requireUserId()
-    val docRef = db.collection("users").document(uid).collection("orders").document(orderId)
-    val updates = mapOf<String, Any>(
-      "totalAmount" to totalAmount.coerceAtLeast(0.0),
-      "itemCount" to itemCount.coerceIn(1, 100000),
-      "itemsSummary" to itemsSummary.trim().ifBlank { "Order items" }.take(780),
-      "note" to note.trim().take(500),
-      "updatedAt" to FieldValue.serverTimestamp(),
-    )
+    var pathForLog = "users/unknown/orders/$orderId"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
+      val uid = requireUserId()
+      val safeId = sanitizeDocId(orderId)
+      if (safeId.isBlank()) return Result.failure(IllegalArgumentException("Invalid order ID"))
+      val docRef = db.collection("users").document(uid).collection("orders").document(safeId)
+      pathForLog = docRef.path
+      val updates = mapOf<String, Any>(
+        "totalAmount" to totalAmount.coerceAtLeast(0.0),
+        "itemCount" to itemCount.coerceIn(1, 100000),
+        "itemsSummary" to itemsSummary.trim().ifBlank { "Order items" }.take(780),
+        "note" to note.trim().take(500),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
       val task = docRef.update(updates)
       val acked = withTimeoutOrNull(waitMs) {
         task.await()
@@ -974,7 +949,7 @@ class HomelyRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      handleFirestoreError(e, OperationType.UPDATE, pathForLog)
       Result.failure(e)
     }
   }
@@ -986,10 +961,14 @@ class HomelyRepository(
     orderId: String,
     awaitServerAck: Boolean = true,
   ): Result<Unit> {
-    val uid = requireUserId()
-    val docRef = db.collection("users").document(uid).collection("orders").document(orderId)
+    var pathForLog = "users/unknown/orders/$orderId"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
+      val uid = requireUserId()
+      val safeId = sanitizeDocId(orderId)
+      if (safeId.isBlank()) return Result.success(Unit)
+      val docRef = db.collection("users").document(uid).collection("orders").document(safeId)
+      pathForLog = docRef.path
       val task = docRef.delete()
       val acked = withTimeoutOrNull(waitMs) {
         task.await()
@@ -1005,11 +984,11 @@ class HomelyRepository(
       if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
         Result.success(Unit)
       } else {
-        handleFirestoreError(e, OperationType.DELETE, docRef.path)
+        handleFirestoreError(e, OperationType.DELETE, pathForLog)
         Result.failure(e)
       }
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.DELETE, docRef.path)
+      handleFirestoreError(e, OperationType.DELETE, pathForLog)
       Result.failure(e)
     }
   }
@@ -1021,30 +1000,61 @@ class HomelyRepository(
     stockId: String,
     newQuantity: Int,
     awaitServerAck: Boolean = true,
+    fallbackStock: StockItem? = null,
   ): Result<Unit> {
-    val uid = requireUserId()
-    val docRef = db.collection("users").document(uid).collection("stocks").document(stockId)
+    var pathForLog = "users/unknown/stocks/$stockId"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
-      val safeQty = newQuantity.coerceAtLeast(0)
-      val task = docRef.update(
-        mapOf(
-          "quantity" to safeQty,
-          "updatedAt" to FieldValue.serverTimestamp(),
+      val uid = requireUserId()
+      val safeId = sanitizeDocId(stockId)
+      if (safeId.isBlank()) return Result.failure(IllegalArgumentException("Invalid stock ID"))
+      val docRef = db.collection("users").document(uid).collection("stocks").document(safeId)
+      pathForLog = docRef.path
+      val safeQty = newQuantity.coerceIn(0, 1000000)
+      try {
+        val task = docRef.update(
+          mapOf(
+            "quantity" to safeQty,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
         )
-      )
-      val acked = withTimeoutOrNull(waitMs) {
-        task.await()
-        true
-      } ?: false
-      if (awaitServerAck && !acked) {
-        return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+        val acked = withTimeoutOrNull(waitMs) {
+          task.await()
+          true
+        } ?: false
+        if (awaitServerAck && !acked) {
+          return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+        }
+        Result.success(Unit)
+      } catch (e: FirebaseFirestoreException) {
+        if (e.code == FirebaseFirestoreException.Code.NOT_FOUND && fallbackStock != null) {
+          val createMap = mapOf(
+            "userId" to uid,
+            "productCode" to fallbackStock.productCode.trim().ifBlank { "STK-001" }.take(32),
+            "productName" to fallbackStock.productName.trim().ifBlank { "Stock Item" }.take(100),
+            "packSize" to fallbackStock.packSize.trim().ifBlank { "100g" }.take(32),
+            "category" to fallbackStock.category.trim().ifBlank { "Snacks" }.take(64),
+            "quantity" to safeQty,
+            "minThreshold" to fallbackStock.minThreshold.coerceIn(0, 100000),
+            "unitPrice" to fallbackStock.unitPrice.coerceAtLeast(0.0),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+          val acked = withTimeoutOrNull(waitMs) {
+            docRef.set(createMap).await()
+            true
+          } ?: false
+          if (awaitServerAck && !acked) {
+            return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+          }
+          return Result.success(Unit)
+        }
+        throw e
       }
-      Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      handleFirestoreError(e, OperationType.UPDATE, pathForLog)
       Result.failure(e)
     }
   }
@@ -1089,85 +1099,86 @@ class HomelyRepository(
     isUpdate: Boolean,
     awaitServerAck: Boolean = false,
   ): Result<String> {
-    val uid = requireUserId()
-    val col = db.collection("users").document(uid).collection("products")
-    val docRef = if (product.id.isNotBlank()) col.document(product.id) else col.document()
-    val today = todayString()
-
-    val createMap = mapOf(
-      "userId" to uid,
-      "productCode" to product.productCode.trim().take(32),
-      "sku" to product.sku.trim().take(40),
-      "barcode" to product.barcode.trim().take(64),
-      "name" to product.name.trim().take(140),
-      "category" to product.category.trim().ifBlank { "Biscuits & Snacks" }.take(80),
-      "brand" to product.brand.trim().take(100),
-      "baseUnit" to product.baseUnit.trim().ifBlank { "Gram (g)" }.take(40),
-      "sellingUnit" to product.sellingUnit.trim().ifBlank { "Pouch / Packet" }.take(40),
-      "casePack" to product.casePack.trim().take(200),
-      "packSize" to product.packSize.trim().take(64),
-      "wholesalePrice" to product.wholesalePrice.coerceAtLeast(0.0),
-      "mrp" to product.mrp.coerceAtLeast(0.0),
-      "stockQuantity" to product.stockQuantity.coerceIn(0, 1000000),
-      "minThreshold" to product.minThreshold.coerceIn(0, 100000),
-      "photoUri" to product.photoUri.take(600),
-      "notes" to product.notes.trim().take(600),
-      "status" to product.status,
-      "salesVelocity" to product.salesVelocity.coerceIn(0, 1000000),
-      "hasVariants" to product.hasVariants,
-      "variantsJson" to product.variantsJson.take(4000),
-      "addedDate" to product.addedDate.ifBlank { today }.take(32),
-      "createdAt" to FieldValue.serverTimestamp(),
-      "updatedAt" to FieldValue.serverTimestamp(),
-    )
-
-    val updateMap = mapOf(
-      "productCode" to product.productCode.trim().take(32),
-      "sku" to product.sku.trim().take(40),
-      "barcode" to product.barcode.trim().take(64),
-      "name" to product.name.trim().take(140),
-      "category" to product.category.trim().ifBlank { "Biscuits & Snacks" }.take(80),
-      "brand" to product.brand.trim().take(100),
-      "baseUnit" to product.baseUnit.trim().ifBlank { "Gram (g)" }.take(40),
-      "sellingUnit" to product.sellingUnit.trim().ifBlank { "Pouch / Packet" }.take(40),
-      "casePack" to product.casePack.trim().take(200),
-      "packSize" to product.packSize.trim().take(64),
-      "wholesalePrice" to product.wholesalePrice.coerceAtLeast(0.0),
-      "mrp" to product.mrp.coerceAtLeast(0.0),
-      "stockQuantity" to product.stockQuantity.coerceIn(0, 1000000),
-      "minThreshold" to product.minThreshold.coerceIn(0, 100000),
-      "photoUri" to product.photoUri.take(600),
-      "notes" to product.notes.trim().take(600),
-      "status" to product.status,
-      "salesVelocity" to product.salesVelocity.coerceIn(0, 1000000),
-      "hasVariants" to product.hasVariants,
-      "variantsJson" to product.variantsJson.take(4000),
-      "addedDate" to product.addedDate.ifBlank { today }.take(32),
-      "updatedAt" to FieldValue.serverTimestamp(),
-    )
-
+    var pathForLog = "users/unknown/products"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
-      val actuallyUpdate = if (awaitServerAck && !isUpdate && product.id.isNotBlank()) {
-        val snap = withTimeoutOrNull(waitMs) { docRef.get().await() }
-        snap?.exists() == true
-      } else {
-        isUpdate
-      }
-      val task = if (actuallyUpdate) docRef.update(updateMap) else docRef.set(createMap)
-      val acked = withTimeoutOrNull(waitMs) {
-        task.await()
-        true
-      } ?: false
-      if (awaitServerAck && !acked) {
-        return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
-      }
-      Result.success(docRef.id)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: FirebaseFirestoreException) {
-      if (isUpdate && e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-        return try {
+      val uid = requireUserId()
+      val col = db.collection("users").document(uid).collection("products")
+      val safeId = sanitizeDocId(product.id)
+      val docRef = if (safeId.isNotBlank()) col.document(safeId) else col.document()
+      pathForLog = docRef.path
+      val today = todayString()
+
+      val createMap = mapOf(
+        "userId" to uid,
+        "productCode" to product.productCode.trim().take(32),
+        "sku" to product.sku.trim().take(40),
+        "barcode" to product.barcode.trim().take(64),
+        "name" to product.name.trim().take(140),
+        "category" to product.category.trim().ifBlank { "Biscuits & Snacks" }.take(80),
+        "brand" to product.brand.trim().take(100),
+        "baseUnit" to product.baseUnit.trim().ifBlank { "Gram (g)" }.take(40),
+        "sellingUnit" to product.sellingUnit.trim().ifBlank { "Pouch / Packet" }.take(40),
+        "casePack" to product.casePack.trim().take(200),
+        "packSize" to product.packSize.trim().take(64),
+        "wholesalePrice" to product.wholesalePrice.coerceAtLeast(0.0),
+        "mrp" to product.mrp.coerceAtLeast(0.0),
+        "stockQuantity" to product.stockQuantity.coerceIn(0, 1000000),
+        "minThreshold" to product.minThreshold.coerceIn(0, 100000),
+        "photoUri" to product.photoUri.take(600),
+        "notes" to product.notes.trim().take(600),
+        "status" to product.status,
+        "salesVelocity" to product.salesVelocity.coerceIn(0, 1000000),
+        "hasVariants" to product.hasVariants,
+        "variantsJson" to product.variantsJson.take(4000),
+        "addedDate" to product.addedDate.ifBlank { today }.take(32),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+
+      val updateMap = mapOf(
+        "productCode" to product.productCode.trim().take(32),
+        "sku" to product.sku.trim().take(40),
+        "barcode" to product.barcode.trim().take(64),
+        "name" to product.name.trim().take(140),
+        "category" to product.category.trim().ifBlank { "Biscuits & Snacks" }.take(80),
+        "brand" to product.brand.trim().take(100),
+        "baseUnit" to product.baseUnit.trim().ifBlank { "Gram (g)" }.take(40),
+        "sellingUnit" to product.sellingUnit.trim().ifBlank { "Pouch / Packet" }.take(40),
+        "casePack" to product.casePack.trim().take(200),
+        "packSize" to product.packSize.trim().take(64),
+        "wholesalePrice" to product.wholesalePrice.coerceAtLeast(0.0),
+        "mrp" to product.mrp.coerceAtLeast(0.0),
+        "stockQuantity" to product.stockQuantity.coerceIn(0, 1000000),
+        "minThreshold" to product.minThreshold.coerceIn(0, 100000),
+        "photoUri" to product.photoUri.take(600),
+        "notes" to product.notes.trim().take(600),
+        "status" to product.status,
+        "salesVelocity" to product.salesVelocity.coerceIn(0, 1000000),
+        "hasVariants" to product.hasVariants,
+        "variantsJson" to product.variantsJson.take(4000),
+        "addedDate" to product.addedDate.ifBlank { today }.take(32),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+
+      try {
+        val actuallyUpdate = if (awaitServerAck && !isUpdate && safeId.isNotBlank()) {
+          val snap = withTimeoutOrNull(waitMs) { docRef.get().await() }
+          snap?.exists() == true
+        } else {
+          isUpdate
+        }
+        val task = if (actuallyUpdate) docRef.update(updateMap) else docRef.set(createMap)
+        val acked = withTimeoutOrNull(waitMs) {
+          task.await()
+          true
+        } ?: false
+        if (awaitServerAck && !acked) {
+          return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+        }
+        Result.success(docRef.id)
+      } catch (e: FirebaseFirestoreException) {
+        if (isUpdate && e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
           val acked = withTimeoutOrNull(waitMs) {
             docRef.set(createMap).await()
             true
@@ -1175,24 +1186,32 @@ class HomelyRepository(
           if (awaitServerAck && !acked) {
             return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
           }
-          Result.success(docRef.id)
-        } catch (nested: Exception) {
-          if (nested is CancellationException) throw nested
-          handleFirestoreError(nested, OperationType.CREATE, docRef.path)
-          Result.failure(nested)
+          return Result.success(docRef.id)
         }
+        if (!isUpdate && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+          val existingDoc = runCatching {
+            withTimeoutOrNull(waitMs) { docRef.get().await() }
+          }.getOrNull()
+          if (existingDoc != null && existingDoc.exists()) {
+            val acked = withTimeoutOrNull(waitMs) {
+              docRef.update(updateMap).await()
+              true
+            } ?: false
+            if (awaitServerAck && !acked) {
+              return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+            }
+            return Result.success(docRef.id)
+          }
+        }
+        throw e
       }
-      handleFirestoreError(
-        e,
-        if (isUpdate) OperationType.UPDATE else OperationType.CREATE,
-        docRef.path,
-      )
-      Result.failure(e)
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
       handleFirestoreError(
         e,
         if (isUpdate) OperationType.UPDATE else OperationType.CREATE,
-        docRef.path,
+        pathForLog,
       )
       Result.failure(e)
     }
@@ -1206,10 +1225,14 @@ class HomelyRepository(
     newStatus: String,
     awaitServerAck: Boolean = true,
   ): Result<Unit> {
-    val uid = requireUserId()
-    val docRef = db.collection("users").document(uid).collection("products").document(productId)
+    var pathForLog = "users/unknown/products/$productId"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
+      val uid = requireUserId()
+      val safeId = sanitizeDocId(productId)
+      if (safeId.isBlank()) return Result.failure(IllegalArgumentException("Invalid product ID"))
+      val docRef = db.collection("users").document(uid).collection("products").document(safeId)
+      pathForLog = docRef.path
       val task = docRef.update(
         mapOf(
           "status" to newStatus,
@@ -1227,7 +1250,7 @@ class HomelyRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      handleFirestoreError(e, OperationType.UPDATE, pathForLog)
       Result.failure(e)
     }
   }
@@ -1240,10 +1263,14 @@ class HomelyRepository(
     newQuantity: Int,
     awaitServerAck: Boolean = true,
   ): Result<Unit> {
-    val uid = requireUserId()
-    val docRef = db.collection("users").document(uid).collection("products").document(productId)
+    var pathForLog = "users/unknown/products/$productId"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
+      val uid = requireUserId()
+      val safeId = sanitizeDocId(productId)
+      if (safeId.isBlank()) return Result.failure(IllegalArgumentException("Invalid product ID"))
+      val docRef = db.collection("users").document(uid).collection("products").document(safeId)
+      pathForLog = docRef.path
       val safeQty = newQuantity.coerceIn(0, 1000000)
       val task = docRef.update(
         mapOf(
@@ -1262,7 +1289,7 @@ class HomelyRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      handleFirestoreError(e, OperationType.UPDATE, pathForLog)
       Result.failure(e)
     }
   }
@@ -1360,52 +1387,53 @@ class HomelyRepository(
     if (payment.amount <= 0.0) {
       return Result.failure(IllegalArgumentException("Payment amount must be greater than zero."))
     }
-    val uid = requireUserId()
-    val col = db.collection("users").document(uid).collection("payments")
-    val docRef = if (payment.id.isNotBlank()) col.document(payment.id) else col.document()
-    val today = todayString()
-    val normalized = payment.copy(
-      receiptCode = payment.receiptCode.ifBlank {
-        val prefix = if (payment.direction == PaymentDirection.PAY_SUPPLIER) "PAYOUT" else "RCPT"
-        "$prefix-2026-${(System.currentTimeMillis() % 9000 + 1000)}"
-      },
-      paymentDate = payment.paymentDate.ifBlank { today },
-      paymentMethod = if (payment.paymentMethod in PaymentMethod.allMethods) payment.paymentMethod else PaymentMethod.UPI,
-      direction = if (payment.direction in listOf(PaymentDirection.COLLECT, PaymentDirection.PAY_SUPPLIER)) {
-        payment.direction
-      } else {
-        PaymentDirection.COLLECT
-      },
-    )
-    val createMap = paymentPayloadMap(uid, normalized, today)
-    val updateMap = mapOf(
-      "invoiceRef" to normalized.invoiceRef.trim().take(64),
-      "referenceNumber" to normalized.referenceNumber.trim().take(80),
-      "note" to normalized.note.trim().take(500),
-      "updatedAt" to FieldValue.serverTimestamp(),
-    )
+    var pathForLog = "users/unknown/payments"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
-      val actuallyUpdate = if (awaitServerAck && !isUpdate && payment.id.isNotBlank()) {
-        val snap = withTimeoutOrNull(waitMs) { docRef.get().await() }
-        snap?.exists() == true
-      } else {
-        isUpdate
-      }
-      val task = if (actuallyUpdate) docRef.update(updateMap) else docRef.set(createMap)
-      val acked = withTimeoutOrNull(waitMs) {
-        task.await()
-        true
-      } ?: false
-      if (awaitServerAck && !acked) {
-        return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
-      }
-      Result.success(docRef.id)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: FirebaseFirestoreException) {
-      if (isUpdate && e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-        return try {
+      val uid = requireUserId()
+      val col = db.collection("users").document(uid).collection("payments")
+      val safeId = sanitizeDocId(payment.id)
+      val docRef = if (safeId.isNotBlank()) col.document(safeId) else col.document()
+      pathForLog = docRef.path
+      val today = todayString()
+      val normalized = payment.copy(
+        receiptCode = payment.receiptCode.ifBlank {
+          val prefix = if (payment.direction == PaymentDirection.PAY_SUPPLIER) "PAYOUT" else "RCPT"
+          "$prefix-2026-${(System.currentTimeMillis() % 9000 + 1000)}"
+        },
+        paymentDate = payment.paymentDate.ifBlank { today },
+        paymentMethod = if (payment.paymentMethod in PaymentMethod.allMethods) payment.paymentMethod else PaymentMethod.UPI,
+        direction = if (payment.direction in listOf(PaymentDirection.COLLECT, PaymentDirection.PAY_SUPPLIER)) {
+          payment.direction
+        } else {
+          PaymentDirection.COLLECT
+        },
+      )
+      val createMap = paymentPayloadMap(uid, normalized, today)
+      val updateMap = mapOf(
+        "invoiceRef" to normalized.invoiceRef.trim().take(64),
+        "referenceNumber" to normalized.referenceNumber.trim().take(80),
+        "note" to normalized.note.trim().take(500),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      try {
+        val actuallyUpdate = if (awaitServerAck && !isUpdate && safeId.isNotBlank()) {
+          val snap = withTimeoutOrNull(waitMs) { docRef.get().await() }
+          snap?.exists() == true
+        } else {
+          isUpdate
+        }
+        val task = if (actuallyUpdate) docRef.update(updateMap) else docRef.set(createMap)
+        val acked = withTimeoutOrNull(waitMs) {
+          task.await()
+          true
+        } ?: false
+        if (awaitServerAck && !acked) {
+          return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+        }
+        Result.success(docRef.id)
+      } catch (e: FirebaseFirestoreException) {
+        if (isUpdate && e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
           val acked = withTimeoutOrNull(waitMs) {
             docRef.set(createMap).await()
             true
@@ -1413,17 +1441,29 @@ class HomelyRepository(
           if (awaitServerAck && !acked) {
             return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
           }
-          Result.success(docRef.id)
-        } catch (nested: Exception) {
-          if (nested is CancellationException) throw nested
-          handleFirestoreError(nested, OperationType.CREATE, docRef.path)
-          Result.failure(nested)
+          return Result.success(docRef.id)
         }
+        if (!isUpdate && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+          val existingDoc = runCatching {
+            withTimeoutOrNull(waitMs) { docRef.get().await() }
+          }.getOrNull()
+          if (existingDoc != null && existingDoc.exists()) {
+            val acked = withTimeoutOrNull(waitMs) {
+              docRef.update(updateMap).await()
+              true
+            } ?: false
+            if (awaitServerAck && !acked) {
+              return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+            }
+            return Result.success(docRef.id)
+          }
+        }
+        throw e
       }
-      handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, docRef.path)
-      Result.failure(e)
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, docRef.path)
+      handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, pathForLog)
       Result.failure(e)
     }
   }
@@ -1436,59 +1476,60 @@ class HomelyRepository(
     isUpdate: Boolean,
     awaitServerAck: Boolean = false,
   ): Result<String> {
-    val uid = requireUserId()
-    val col = db.collection("users").document(uid).collection("supplierBills")
-    val docRef = if (bill.id.isNotBlank()) col.document(bill.id) else col.document()
-    val today = todayString()
-    val normalizedStatus = PaymentLedgerHelper.effectiveSupplierStatus(bill)
-    val normalized = bill.copy(
-      status = if (normalizedStatus in listOf(SupplierBillStatus.PENDING, SupplierBillStatus.OVERDUE, SupplierBillStatus.SETTLED)) {
-        normalizedStatus
-      } else {
-        SupplierBillStatus.PENDING
-      },
-      billDate = bill.billDate.ifBlank { today },
-      dueDate = bill.dueDate.ifBlank { daysOffsetString(7) },
-    )
-    val createMap = supplierBillPayloadMap(uid, normalized, today)
-    val updateMap = mapOf(
-      "supplierCode" to normalized.supplierCode.trim().take(32),
-      "supplierName" to normalized.supplierName.trim().take(140),
-      "contactPerson" to normalized.contactPerson.trim().take(100),
-      "phone" to normalized.phone.trim().take(24),
-      "location" to normalized.location.trim().take(140),
-      "category" to normalized.category.trim().take(64),
-      "billNumber" to normalized.billNumber.trim().take(40),
-      "totalBilled" to normalized.totalBilled.coerceAtLeast(0.0),
-      "paidAmount" to normalized.paidAmount.coerceAtLeast(0.0),
-      "billDate" to normalized.billDate.take(32),
-      "dueDate" to normalized.dueDate.take(32),
-      "status" to normalized.status,
-      "notes" to normalized.notes.trim().take(500),
-      "updatedAt" to FieldValue.serverTimestamp(),
-    )
+    var pathForLog = "users/unknown/supplierBills"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
-      val actuallyUpdate = if (awaitServerAck && !isUpdate && bill.id.isNotBlank()) {
-        val snap = withTimeoutOrNull(waitMs) { docRef.get().await() }
-        snap?.exists() == true
-      } else {
-        isUpdate
-      }
-      val task = if (actuallyUpdate) docRef.update(updateMap) else docRef.set(createMap)
-      val acked = withTimeoutOrNull(waitMs) {
-        task.await()
-        true
-      } ?: false
-      if (awaitServerAck && !acked) {
-        return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
-      }
-      Result.success(docRef.id)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: FirebaseFirestoreException) {
-      if (isUpdate && e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-        return try {
+      val uid = requireUserId()
+      val col = db.collection("users").document(uid).collection("supplierBills")
+      val safeId = sanitizeDocId(bill.id)
+      val docRef = if (safeId.isNotBlank()) col.document(safeId) else col.document()
+      pathForLog = docRef.path
+      val today = todayString()
+      val normalizedStatus = PaymentLedgerHelper.effectiveSupplierStatus(bill)
+      val normalized = bill.copy(
+        status = if (normalizedStatus in listOf(SupplierBillStatus.PENDING, SupplierBillStatus.OVERDUE, SupplierBillStatus.SETTLED)) {
+          normalizedStatus
+        } else {
+          SupplierBillStatus.PENDING
+        },
+        billDate = bill.billDate.ifBlank { today },
+        dueDate = bill.dueDate.ifBlank { daysOffsetString(7) },
+      )
+      val createMap = supplierBillPayloadMap(uid, normalized, today)
+      val updateMap = mapOf(
+        "supplierCode" to normalized.supplierCode.trim().take(32),
+        "supplierName" to normalized.supplierName.trim().take(140),
+        "contactPerson" to normalized.contactPerson.trim().take(100),
+        "phone" to normalized.phone.trim().take(24),
+        "location" to normalized.location.trim().take(140),
+        "category" to normalized.category.trim().take(64),
+        "billNumber" to normalized.billNumber.trim().take(40),
+        "totalBilled" to normalized.totalBilled.coerceAtLeast(0.0),
+        "paidAmount" to normalized.paidAmount.coerceAtLeast(0.0),
+        "billDate" to normalized.billDate.take(32),
+        "dueDate" to normalized.dueDate.take(32),
+        "status" to normalized.status,
+        "notes" to normalized.notes.trim().take(500),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      try {
+        val actuallyUpdate = if (awaitServerAck && !isUpdate && safeId.isNotBlank()) {
+          val snap = withTimeoutOrNull(waitMs) { docRef.get().await() }
+          snap?.exists() == true
+        } else {
+          isUpdate
+        }
+        val task = if (actuallyUpdate) docRef.update(updateMap) else docRef.set(createMap)
+        val acked = withTimeoutOrNull(waitMs) {
+          task.await()
+          true
+        } ?: false
+        if (awaitServerAck && !acked) {
+          return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+        }
+        Result.success(docRef.id)
+      } catch (e: FirebaseFirestoreException) {
+        if (isUpdate && e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
           val acked = withTimeoutOrNull(waitMs) {
             docRef.set(createMap).await()
             true
@@ -1496,17 +1537,29 @@ class HomelyRepository(
           if (awaitServerAck && !acked) {
             return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
           }
-          Result.success(docRef.id)
-        } catch (nested: Exception) {
-          if (nested is CancellationException) throw nested
-          handleFirestoreError(nested, OperationType.CREATE, docRef.path)
-          Result.failure(nested)
+          return Result.success(docRef.id)
         }
+        if (!isUpdate && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+          val existingDoc = runCatching {
+            withTimeoutOrNull(waitMs) { docRef.get().await() }
+          }.getOrNull()
+          if (existingDoc != null && existingDoc.exists()) {
+            val acked = withTimeoutOrNull(waitMs) {
+              docRef.update(updateMap).await()
+              true
+            } ?: false
+            if (awaitServerAck && !acked) {
+              return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+            }
+            return Result.success(docRef.id)
+          }
+        }
+        throw e
       }
-      handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, docRef.path)
-      Result.failure(e)
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, docRef.path)
+      handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, pathForLog)
       Result.failure(e)
     }
   }
@@ -1584,63 +1637,64 @@ class HomelyRepository(
     isUpdate: Boolean,
     awaitServerAck: Boolean = false,
   ): Result<String> {
-    val uid = requireUserId()
-    val col = db.collection("users").document(uid).collection("suppliers")
-    val docRef = if (supplier.id.isNotBlank()) col.document(supplier.id) else col.document()
-    val today = todayString()
-    val createMap = supplierPayloadMap(uid, supplier, today)
-    val updateMap = mapOf(
-      "supplierCode" to supplier.supplierCode.trim().ifBlank { "SUP-000001" }.take(32),
-      "name" to supplier.name.trim().ifBlank { "Supplier" }.take(140),
-      "category" to supplier.category.trim().ifBlank { "Wholesale Staples & Grains" }.take(80),
-      "contactPerson" to supplier.contactPerson.trim().ifBlank { "Contact Person" }.take(100),
-      "contactRole" to supplier.contactRole.trim().take(64),
-      "altContactPerson" to supplier.altContactPerson.trim().take(100),
-      "phone" to supplier.phone.trim().let { if (it.length >= 5) it else "00000" }.take(24),
-      "altPhone" to supplier.altPhone.trim().take(24),
-      "email" to supplier.email.trim().take(120),
-      "address" to supplier.address.trim().ifBlank { "Address pending" }.take(300),
-      "pinCode" to supplier.pinCode.trim().let { if (it.length >= 3) it else "000000" }.take(16),
-      "mapsLink" to supplier.mapsLink.trim().take(600),
-      "latitude" to supplier.latitude,
-      "longitude" to supplier.longitude,
-      "photoUri" to supplier.photoUri.take(600),
-      "gstin" to supplier.gstin.trim().take(32),
-      "kycVerified" to supplier.kycVerified,
-      "creditTerms" to supplier.creditTerms.trim().take(64),
-      "confirmedPriceNotes" to supplier.confirmedPriceNotes.trim().take(600),
-      "notes" to supplier.notes.trim().take(600),
-      "status" to if (supplier.status in listOf(SupplierStatus.ACTIVE, SupplierStatus.INACTIVE, SupplierStatus.DELETED)) {
-        supplier.status
-      } else {
-        SupplierStatus.ACTIVE
-      },
-      "addedDate" to supplier.addedDate.ifBlank { today }.take(32),
-      "addedBy" to supplier.addedBy.trim().take(120),
-      "updatedAt" to FieldValue.serverTimestamp(),
-    )
+    var pathForLog = "users/unknown/suppliers"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
-      val actuallyUpdate = if (awaitServerAck && !isUpdate && supplier.id.isNotBlank()) {
-        val snap = withTimeoutOrNull(waitMs) { docRef.get().await() }
-        snap?.exists() == true
-      } else {
-        isUpdate
-      }
-      val task = if (actuallyUpdate) docRef.update(updateMap) else docRef.set(createMap)
-      val acked = withTimeoutOrNull(waitMs) {
-        task.await()
-        true
-      } ?: false
-      if (awaitServerAck && !acked) {
-        return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
-      }
-      Result.success(docRef.id)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: FirebaseFirestoreException) {
-      if (isUpdate && e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-        return try {
+      val uid = requireUserId()
+      val col = db.collection("users").document(uid).collection("suppliers")
+      val safeId = sanitizeDocId(supplier.id)
+      val docRef = if (safeId.isNotBlank()) col.document(safeId) else col.document()
+      pathForLog = docRef.path
+      val today = todayString()
+      val createMap = supplierPayloadMap(uid, supplier, today)
+      val updateMap = mapOf(
+        "supplierCode" to supplier.supplierCode.trim().ifBlank { "SUP-000001" }.take(32),
+        "name" to supplier.name.trim().ifBlank { "Supplier" }.take(140),
+        "category" to supplier.category.trim().ifBlank { "Wholesale Staples & Grains" }.take(80),
+        "contactPerson" to supplier.contactPerson.trim().ifBlank { "Contact Person" }.take(100),
+        "contactRole" to supplier.contactRole.trim().take(64),
+        "altContactPerson" to supplier.altContactPerson.trim().take(100),
+        "phone" to supplier.phone.trim().let { if (it.length >= 5) it else "00000" }.take(24),
+        "altPhone" to supplier.altPhone.trim().take(24),
+        "email" to supplier.email.trim().take(120),
+        "address" to supplier.address.trim().ifBlank { "Address pending" }.take(300),
+        "pinCode" to supplier.pinCode.trim().let { if (it.length >= 3) it else "000000" }.take(16),
+        "mapsLink" to supplier.mapsLink.trim().take(600),
+        "latitude" to supplier.latitude,
+        "longitude" to supplier.longitude,
+        "photoUri" to supplier.photoUri.take(600),
+        "gstin" to supplier.gstin.trim().take(32),
+        "kycVerified" to supplier.kycVerified,
+        "creditTerms" to supplier.creditTerms.trim().take(64),
+        "confirmedPriceNotes" to supplier.confirmedPriceNotes.trim().take(600),
+        "notes" to supplier.notes.trim().take(600),
+        "status" to if (supplier.status in listOf(SupplierStatus.ACTIVE, SupplierStatus.INACTIVE, SupplierStatus.DELETED)) {
+          supplier.status
+        } else {
+          SupplierStatus.ACTIVE
+        },
+        "addedDate" to supplier.addedDate.ifBlank { today }.take(32),
+        "addedBy" to supplier.addedBy.trim().take(120),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      try {
+        val actuallyUpdate = if (awaitServerAck && !isUpdate && safeId.isNotBlank()) {
+          val snap = withTimeoutOrNull(waitMs) { docRef.get().await() }
+          snap?.exists() == true
+        } else {
+          isUpdate
+        }
+        val task = if (actuallyUpdate) docRef.update(updateMap) else docRef.set(createMap)
+        val acked = withTimeoutOrNull(waitMs) {
+          task.await()
+          true
+        } ?: false
+        if (awaitServerAck && !acked) {
+          return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+        }
+        Result.success(docRef.id)
+      } catch (e: FirebaseFirestoreException) {
+        if (isUpdate && e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
           val acked = withTimeoutOrNull(waitMs) {
             docRef.set(createMap).await()
             true
@@ -1648,17 +1702,29 @@ class HomelyRepository(
           if (awaitServerAck && !acked) {
             return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
           }
-          Result.success(docRef.id)
-        } catch (nested: Exception) {
-          if (nested is CancellationException) throw nested
-          handleFirestoreError(nested, OperationType.CREATE, docRef.path)
-          Result.failure(nested)
+          return Result.success(docRef.id)
         }
+        if (!isUpdate && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+          val existingDoc = runCatching {
+            withTimeoutOrNull(waitMs) { docRef.get().await() }
+          }.getOrNull()
+          if (existingDoc != null && existingDoc.exists()) {
+            val acked = withTimeoutOrNull(waitMs) {
+              docRef.update(updateMap).await()
+              true
+            } ?: false
+            if (awaitServerAck && !acked) {
+              return Result.failure(IllegalStateException("Timed out waiting for Global Cloud server"))
+            }
+            return Result.success(docRef.id)
+          }
+        }
+        throw e
       }
-      handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, docRef.path)
-      Result.failure(e)
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, docRef.path)
+      handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, pathForLog)
       Result.failure(e)
     }
   }
@@ -1671,10 +1737,14 @@ class HomelyRepository(
     newStatus: String,
     awaitServerAck: Boolean = true,
   ): Result<Unit> {
-    val uid = requireUserId()
-    val docRef = db.collection("users").document(uid).collection("suppliers").document(supplierId)
+    var pathForLog = "users/unknown/suppliers/$supplierId"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
     return try {
+      val uid = requireUserId()
+      val safeId = sanitizeDocId(supplierId)
+      if (safeId.isBlank()) return Result.failure(IllegalArgumentException("Invalid supplier ID"))
+      val docRef = db.collection("users").document(uid).collection("suppliers").document(safeId)
+      pathForLog = docRef.path
       val task = docRef.update(
         mapOf(
           "status" to newStatus,
@@ -1692,7 +1762,7 @@ class HomelyRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      handleFirestoreError(e, OperationType.UPDATE, pathForLog)
       Result.failure(e)
     }
   }
@@ -1714,10 +1784,12 @@ class HomelyRepository(
   }
 
   override suspend fun seedStarterDataIfNeeded(): Result<Unit> {
-    val uid = requireUserId()
-    val userRef = db.collection("users").document(uid)
-    val metaDocRef = userRef.collection("meta").document("summary")
+    var metaPathForLog = "users/unknown/meta/summary"
     return try {
+      val uid = requireUserId()
+      val userRef = db.collection("users").document(uid)
+      val metaDocRef = userRef.collection("meta").document("summary")
+      metaPathForLog = metaDocRef.path
       val existingMeta = withTimeoutOrNull(SERVER_ACK_TIMEOUT_MS) { metaDocRef.get().await() }
         ?: return Result.failure(IllegalStateException("Timed out checking Cloud starter data"))
       if (existingMeta.exists()) {
@@ -2146,7 +2218,7 @@ class HomelyRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.WRITE, metaDocRef.path)
+      handleFirestoreError(e, OperationType.WRITE, metaPathForLog)
       Result.failure(e)
     }
   }

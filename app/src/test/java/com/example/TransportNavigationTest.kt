@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -544,6 +545,14 @@ class TransportNavigationTest {
 
     composeTestRule.onNodeWithTag("transport_exit_fullscreen_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("nav_direction_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("fullscreen_fit_route_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("fullscreen_recenter_gps_button").assertIsDisplayed()
+    val headerBounds = composeTestRule.onNodeWithTag("nav_direction_header").getUnclippedBoundsInRoot()
+    val fitButtonBounds = composeTestRule.onNodeWithTag("fullscreen_fit_route_button").getUnclippedBoundsInRoot()
+    assertTrue(
+      "Fit button (${fitButtonBounds.top}) must appear cleanly below nav banner (${headerBounds.bottom})",
+      fitButtonBounds.top >= headerBounds.bottom,
+    )
     composeTestRule.onNodeWithTag("nav_stop_chip_1").assertIsDisplayed()
     composeTestRule.onNodeWithTag("nav_stop_chip_2").assertIsDisplayed()
     composeTestRule.onNodeWithTag("nav_stop_chip_3").assertIsDisplayed()

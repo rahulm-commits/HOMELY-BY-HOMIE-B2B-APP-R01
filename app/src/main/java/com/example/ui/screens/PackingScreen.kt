@@ -3,11 +3,20 @@ package com.example.ui.screens
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,8 +39,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -45,7 +54,6 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -74,10 +82,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
@@ -112,8 +122,8 @@ import java.util.Date
 import java.util.Locale
 
 private enum class PackingStatusFilter(val label: String) {
-  ALL("All"),
   PENDING("Pending"),
+  ALL("All"),
   STOCK_HOLD("Stock Hold"),
   PACKED("Packed"),
 }
@@ -146,10 +156,11 @@ fun PackingScreen(
   val context = LocalContext.current
   var selectedRouteId by rememberSaveable { mutableStateOf(RoutesCatalog.ALL) }
   var searchQuery by remember { mutableStateOf("") }
-  var statusFilter by rememberSaveable { mutableStateOf(PackingStatusFilter.ALL) }
+  var statusFilter by rememberSaveable { mutableStateOf(PackingStatusFilter.PENDING) }
   var reverseLoadOrder by rememberSaveable { mutableStateOf(false) }
   var showReorderStopsSheet by remember { mutableStateOf(false) }
   var showEditVehicleSheet by remember { mutableStateOf(false) }
+  var showPrintOptionsSheet by remember { mutableStateOf(false) }
   var editingOrderId by remember { mutableStateOf<String?>(null) }
   var confirmRemovePackedOrderId by remember { mutableStateOf<String?>(null) }
   var stockPendingDialogOrderId by remember { mutableStateOf<String?>(null) }
@@ -236,9 +247,25 @@ fun PackingScreen(
           stream.write(buildPackingExcelBytes(snapshot, selectedRouteId))
         } ?: error("Unable to open output stream")
       }.onSuccess {
-        onShowFeedback("Saved Excel packing list (.xlsx)")
+        onShowFeedback("Saved driver Excel sheet (.xlsx)")
       }.onFailure { err ->
         onShowFeedback("Save failed: ${err.message ?: "unknown error"}")
+      }
+    }
+  }
+
+  val saveWordLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument(DOCX_MIME_TYPE),
+  ) { uri ->
+    if (uri != null) {
+      runCatching {
+        context.contentResolver.openOutputStream(uri)?.use { stream ->
+          stream.write(buildPackingWordBytes(snapshot, selectedRouteId))
+        } ?: error("Unable to open output stream")
+      }.onSuccess {
+        onShowFeedback("Saved shop package labels Word file (.docx)")
+      }.onFailure { err ->
+        onShowFeedback("Word save failed: ${err.message ?: "unknown error"}")
       }
     }
   }
@@ -296,10 +323,47 @@ fun PackingScreen(
       selectedRouteId = selectedRouteId,
       preferOpenViewer = preferViewer,
     ).onSuccess { file ->
-      onShowFeedback("Excel sheet ready: ${file.name}")
+      onShowFeedback("Driver Excel ready: ${file.name}")
     }.onFailure { err ->
       onShowFeedback("Excel export failed: ${err.message ?: "error"}")
     }
+  }
+
+  val triggerWordExport: (preferOpenViewer: Boolean) -> Unit = { preferViewer ->
+    exportPackingWord(
+      context = context,
+      snapshot = snapshot,
+      selectedRouteId = selectedRouteId,
+      preferOpenViewer = preferViewer,
+    ).onSuccess { file ->
+      onShowFeedback("Word shop labels ready: ${file.name}")
+    }.onFailure { err ->
+      onShowFeedback("Word export failed: ${err.message ?: "error"}")
+    }
+  }
+
+  val triggerNetworkPrintShopLabels: () -> Unit = {
+    val html = buildShopPackageLabelsPrintHtml(snapshot, selectedRouteId)
+    val jobName = "Homely_Shop_Labels_${snapshot.selectedRoute?.id ?: selectedRouteId}"
+    printHtmlViaAndroidPrintManager(context, jobName, html, landscape = false)
+      .onSuccess {
+        onShowFeedback("Opening network printer for ${snapshot.shopSlips.size} shop label(s)")
+      }
+      .onFailure { err ->
+        onShowFeedback("Print unavailable: ${err.message ?: "error"}")
+      }
+  }
+
+  val triggerNetworkPrintDriverManifest: () -> Unit = {
+    val html = buildDriverManifestPrintHtml(snapshot, selectedRouteId)
+    val jobName = "Homely_Driver_Manifest_${snapshot.selectedRoute?.id ?: selectedRouteId}"
+    printHtmlViaAndroidPrintManager(context, jobName, html, landscape = true)
+      .onSuccess {
+        onShowFeedback("Opening network printer for Driver Delivery Sheet")
+      }
+      .onFailure { err ->
+        onShowFeedback("Print unavailable: ${err.message ?: "error"}")
+      }
   }
 
   Column(
@@ -309,10 +373,9 @@ fun PackingScreen(
   ) {
     LazyColumn(
       modifier = Modifier
-        .weight(1f)
-        .fillMaxWidth()
+        .fillMaxSize()
         .testTag("packing_lazy_list"),
-      contentPadding = PaddingValues(bottom = 10.dp),
+      contentPadding = PaddingValues(bottom = 16.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       // 1. Scrollable Top Bar + Route Filter
@@ -357,14 +420,14 @@ fun PackingScreen(
                 ) {
                   HeaderCircleIconButton(
                     icon = Icons.Rounded.Print,
-                    contentDescription = "Print or open Excel sheet",
-                    onClick = { triggerExcelExport(true) },
+                    contentDescription = "Print, export, or save packing dispatch",
+                    onClick = { showPrintOptionsSheet = true },
                     modifier = Modifier.testTag("packing_header_print_button"),
                   )
                   HeaderCircleIconButton(
                     icon = Icons.Rounded.Share,
-                    contentDescription = "Share Excel packing list",
-                    onClick = { triggerExcelExport(false) },
+                    contentDescription = "Share or export Word and Excel dispatch sheets",
+                    onClick = { showPrintOptionsSheet = true },
                     modifier = Modifier.testTag("packing_header_share_button"),
                   )
                   HeaderCircleIconButton(
@@ -727,17 +790,28 @@ fun PackingScreen(
       if (visibleSlips.isEmpty()) {
         item(key = "empty_packing_card", contentType = "empty_state") {
           Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+            val allPendingComplete =
+              statusFilter == PackingStatusFilter.PENDING &&
+                searchQuery.isBlank() &&
+                snapshot.routeFilteredOrders.isNotEmpty() &&
+                packedCount > 0
             EmptyPackingStateCard(
               hasOrders = snapshot.routeFilteredOrders.isNotEmpty(),
+              allPendingComplete = allPendingComplete,
               onNavigateToOrders = onNavigateToOrders,
               onClearFilters = if (searchQuery.isNotBlank() || statusFilter != PackingStatusFilter.ALL) {
                 {
                   searchQuery = ""
-                  statusFilter = PackingStatusFilter.ALL
+                  statusFilter = if (allPendingComplete) {
+                    PackingStatusFilter.PACKED
+                  } else {
+                    PackingStatusFilter.ALL
+                  }
                 }
               } else {
                 null
               },
+              clearButtonLabel = if (allPendingComplete) "View Packed ($packedCount)" else "Reset Filters",
             )
           }
         }
@@ -773,103 +847,6 @@ fun PackingScreen(
               },
             )
           }
-        }
-      }
-    }
-
-    // Bottom Print / Excel Export Bar
-    Surface(
-      color = MaterialTheme.colorScheme.surface,
-      tonalElevation = 0.dp,
-      shadowElevation = 8.dp,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Button(
-            onClick = { triggerExcelExport(true) },
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-            modifier = Modifier
-              .weight(1f)
-              .height(46.dp)
-              .testTag("packing_primary_print_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.TableChart,
-              contentDescription = null,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-              text = "Print / Export Excel (.xlsx)",
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-
-          OutlinedButton(
-            onClick = {
-              saveExcelLauncher.launch(buildPackingExcelFileName(snapshot, selectedRouteId))
-            },
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-              .height(46.dp)
-              .testTag("packing_save_excel_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Download,
-              contentDescription = null,
-              modifier = Modifier.size(17.dp),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-              text = "Save .xlsx",
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-          ) {
-            Box(
-              modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.semanticColors.success),
-            )
-            Text(
-              text = "${snapshot.selectedRoute?.stagingBay ?: "Central Hub"} • ${snapshot.totalShopsCount} Shop(s)",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          Text(
-            text = "${snapshot.totalOrderedPacks} Total Packets • Excel Ready",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-          )
         }
       }
     }
@@ -1023,6 +1000,25 @@ fun PackingScreen(
       },
     )
   }
+
+  if (showPrintOptionsSheet) {
+    PrintAndExportDispatchSheet(
+      snapshot = snapshot,
+      onPrintShopPackageLabelsNetwork = triggerNetworkPrintShopLabels,
+      onPrintDriverManifestNetwork = triggerNetworkPrintDriverManifest,
+      onOpenWordSlips = { triggerWordExport(true) },
+      onShareWordSlips = { triggerWordExport(false) },
+      onSaveWordSlips = {
+        saveWordLauncher.launch(buildPackingWordFileName(snapshot, selectedRouteId))
+      },
+      onOpenDriverExcel = { triggerExcelExport(true) },
+      onShareDriverExcel = { triggerExcelExport(false) },
+      onSaveDriverExcel = {
+        saveExcelLauncher.launch(buildPackingExcelFileName(snapshot, selectedRouteId))
+      },
+      onDismiss = { showPrintOptionsSheet = false },
+    )
+  }
 }
 
 @Composable
@@ -1031,6 +1027,14 @@ private fun OverallPacketCountCard(
   packetLines: List<PackingSkuLine>,
   totalPackets: Int,
 ) {
+  var isExpanded by rememberSaveable { mutableStateOf(false) }
+  val cardInteractionSource = remember { MutableInteractionSource() }
+  val chevronRotation by animateFloatAsState(
+    targetValue = if (isExpanded) 180f else 0f,
+    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+    label = "overall_packet_chevron",
+  )
+
   Card(
     shape = RoundedCornerShape(14.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1038,13 +1042,17 @@ private fun OverallPacketCountCard(
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
     modifier = Modifier
       .fillMaxWidth()
+      .clip(RoundedCornerShape(14.dp))
+      .clickable(
+        interactionSource = cardInteractionSource,
+        indication = null,
+      ) { isExpanded = !isExpanded }
       .testTag("packing_overall_counts_card"),
   ) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
         .padding(11.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1054,6 +1062,7 @@ private fun OverallPacketCountCard(
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.weight(1f),
         ) {
           Icon(
             imageVector = Icons.Rounded.Inventory2,
@@ -1066,111 +1075,146 @@ private fun OverallPacketCountCard(
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
-        Surface(
-          color = MaterialTheme.colorScheme.primaryContainer,
-          shape = RoundedCornerShape(999.dp),
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-          Text(
-            text = "Total: $totalPackets pk",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+          Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(999.dp),
+          ) {
+            Text(
+              text = "Total: $totalPackets pk",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            )
+          }
+          Icon(
+            imageVector = Icons.Rounded.ExpandMore,
+            contentDescription = if (isExpanded) "Collapse overall packet list" else "Expand overall packet list",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+              .size(20.dp)
+              .rotate(chevronRotation),
           )
         }
       }
 
-      if (sizeTargets.isNotEmpty()) {
-        Row(
+      AnimatedVisibility(
+        visible = isExpanded,
+        enter = expandVertically(
+          animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+          expandFrom = Alignment.Top,
+        ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+        exit = shrinkVertically(
+          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+          shrinkTowards = Alignment.Top,
+        ) + fadeOut(animationSpec = tween(durationMillis = 140)),
+      ) {
+        Column(
           modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(top = 8.dp)
+            .testTag("packing_overall_counts_list"),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          sizeTargets.forEach { target ->
-            Surface(
-              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-              shape = RoundedCornerShape(8.dp),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-              ) {
-                Text(
-                  text = target.packSize,
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                  text = "${target.orderedPacks} pk",
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-              }
-            }
-          }
-        }
-      }
-
-      if (packetLines.isEmpty()) {
-        Text(
-          text = "No packets match your current route or search.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      } else {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-          packetLines.forEachIndexed { idx, line ->
-            if (idx > 0) {
-              HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.1f))
-            }
+          if (sizeTargets.isNotEmpty()) {
             Row(
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 2.dp),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+                .horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                Text(
-                  text = line.productName,
-                  style = MaterialTheme.typography.bodyMedium,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.onSurface,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.weight(1f, fill = false),
-                )
+              sizeTargets.forEach { target ->
                 Surface(
-                  color = MaterialTheme.colorScheme.surfaceVariant,
-                  shape = RoundedCornerShape(6.dp),
+                  color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                  shape = RoundedCornerShape(8.dp),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
                 ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                  ) {
+                    Text(
+                      text = target.packSize,
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                      text = "${target.orderedPacks} pk",
+                      style = MaterialTheme.typography.labelMedium,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.onSurface,
+                    )
+                  }
+                }
+              }
+            }
+          }
+
+          if (packetLines.isEmpty()) {
+            Text(
+              text = "No packets match your current route or search.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          } else {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+              packetLines.forEachIndexed { idx, line ->
+                if (idx > 0) {
+                  HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.1f))
+                }
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Text(
+                      text = line.productName,
+                      style = MaterialTheme.typography.bodyMedium,
+                      fontWeight = FontWeight.SemiBold,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Surface(
+                      color = MaterialTheme.colorScheme.surfaceVariant,
+                      shape = RoundedCornerShape(6.dp),
+                    ) {
+                      Text(
+                        text = line.packSize,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                      )
+                    }
+                  }
                   Text(
-                    text = line.packSize,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    text = "${line.orderedPacks} pk",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
                   )
                 }
               }
-              Text(
-                text = "${line.orderedPacks} pk",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-              )
             }
           }
         }
@@ -1697,7 +1741,7 @@ private fun SimpleShopPackingOrderCard(
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun MarkStockPendingDialog(
   slip: ShopPackingSlip,
@@ -1706,13 +1750,14 @@ private fun MarkStockPendingDialog(
   onDismiss: () -> Unit,
   onConfirm: (reason: String) -> Unit,
 ) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val stockByCode = remember(stocks, products) {
     StockAlertHelper.resolveWarehouseStockMap(products, stocks)
   }
   val selectedCodes = remember(slip.order.id) { mutableStateMapOf<String, Boolean>() }
   var reasonText by remember(slip.order.id) { mutableStateOf("") }
 
-  val resolvedReason = remember(reasonText, selectedCodes.toMap(), slip.items) {
+  val resolvedReason = run {
     val picked = slip.items
       .filter { selectedCodes[it.productCode] == true }
       .map { "${it.productName} (${it.packSize})" }
@@ -1725,88 +1770,100 @@ private fun MarkStockPendingDialog(
     }
   }
 
-  AlertDialog(
+  ModalBottomSheet(
     onDismissRequest = onDismiss,
-    title = {
+    sheetState = sheetState,
+    containerColor = MaterialTheme.colorScheme.surface,
+    modifier = Modifier.testTag("packing_stock_pending_dialog"),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        .padding(bottom = 24.dp)
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
       Text(
         text = "Mark Pending & Proceed Next",
+        style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
       )
-    },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text(
+        text = "${slip.order.shopName} (${slip.packageLabel}) will stay pending so the next order unlocks and dispatches on time.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      if (slip.items.isNotEmpty()) {
         Text(
-          text = "${slip.order.shopName} (${slip.packageLabel}) will stay pending so the next order unlocks and dispatches on time.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          text = "Tap unavailable material(s):",
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
         )
-        if (slip.items.isNotEmpty()) {
-          Text(
-            text = "Tap unavailable material(s):",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-          )
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            slip.items.forEach { item ->
-              val stockQty = stockByCode[item.productCode.uppercase()]
-              val isShort = stockQty != null && stockQty < item.quantity
-              val selected = selectedCodes[item.productCode] == true
-              FilterChip(
-                selected = selected,
-                onClick = { selectedCodes[item.productCode] = !selected },
-                label = {
-                  Text(
-                    text = if (isShort) {
-                      "${item.productCode} (Stock $stockQty/${item.quantity})"
-                    } else {
-                      "${item.productCode} (${item.quantity} pk)"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                  )
-                },
-                modifier = Modifier.testTag("packing_stock_chip_${item.productCode}"),
-              )
-            }
+        FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          slip.items.forEach { item ->
+            val stockQty = stockByCode[item.productCode.uppercase()]
+            val isShort = stockQty != null && stockQty < item.quantity
+            val selected = selectedCodes[item.productCode] == true
+            FilterChip(
+              selected = selected,
+              onClick = { selectedCodes[item.productCode] = !selected },
+              label = {
+                Text(
+                  text = if (isShort) {
+                    "${item.productCode} (Stock $stockQty/${item.quantity})"
+                  } else {
+                    "${item.productCode} (${item.quantity} pk)"
+                  },
+                  style = MaterialTheme.typography.labelSmall,
+                )
+              },
+              modifier = Modifier.testTag("packing_stock_chip_${item.productCode}"),
+            )
           }
         }
-        OutlinedTextField(
-          value = reasonText,
-          onValueChange = { reasonText = it },
-          label = { Text("Reason / Missing Material") },
-          placeholder = { Text("e.g., Banana Chips 100g out of stock") },
-          singleLine = true,
-          shape = RoundedCornerShape(10.dp),
+      }
+      OutlinedTextField(
+        value = reasonText,
+        onValueChange = { reasonText = it },
+        label = { Text("Reason / Missing Material") },
+        placeholder = { Text("e.g., Banana Chips 100g out of stock") },
+        singleLine = true,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("packing_stock_pending_reason_input"),
+      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        TextButton(
+          onClick = onDismiss,
+          modifier = Modifier.testTag("packing_cancel_stock_pending_button"),
+        ) {
+          Text("Cancel")
+        }
+        Button(
+          onClick = { onConfirm(resolvedReason) },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.semanticColors.warning,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+          ),
           modifier = Modifier
-            .fillMaxWidth()
-            .testTag("packing_stock_pending_reason_input"),
-        )
+            .weight(1f)
+            .testTag("packing_confirm_stock_pending_button"),
+        ) {
+          Text("Mark Pending & Next")
+        }
       }
-    },
-    confirmButton = {
-      Button(
-        onClick = { onConfirm(resolvedReason) },
-        colors = ButtonDefaults.buttonColors(
-          containerColor = MaterialTheme.semanticColors.warning,
-          contentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-        modifier = Modifier.testTag("packing_confirm_stock_pending_button"),
-      ) {
-        Text("Mark Pending & Next")
-      }
-    },
-    dismissButton = {
-      TextButton(
-        onClick = onDismiss,
-        modifier = Modifier.testTag("packing_cancel_stock_pending_button"),
-      ) {
-        Text("Cancel")
-      }
-    },
-    modifier = Modifier.testTag("packing_stock_pending_dialog"),
-  )
+    }
+  }
 }
 
 @Composable
@@ -1844,6 +1901,14 @@ private fun OperationalDispatchCard(
   todayDisplay: String,
   onEditVehicleClick: (() -> Unit)? = null,
 ) {
+  var isExpanded by rememberSaveable(selectedRouteId) { mutableStateOf(false) }
+  val cardInteractionSource = remember { MutableInteractionSource() }
+  val chevronRotation by animateFloatAsState(
+    targetValue = if (isExpanded) 180f else 0f,
+    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+    label = "dispatch_card_chevron",
+  )
+
   val route = snapshot.selectedRoute
   val routeSpec = route?.let { RouteColorPalette.specForIndex(it.colorIndex) }
   val parsedVehicle = remember(route?.vehicle) {
@@ -1863,16 +1928,21 @@ private fun OperationalDispatchCard(
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
     modifier = Modifier
       .fillMaxWidth()
+      .clip(RoundedCornerShape(16.dp))
+      .clickable(
+        interactionSource = cardInteractionSource,
+        indication = null,
+      ) { isExpanded = !isExpanded }
       .testTag("packing_operational_banner"),
   ) {
     Column(
       modifier = Modifier.padding(10.dp),
-      verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
+      // Always visible collapsed header: only Fleet/Vehicle Name + Total summary
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top,
+        verticalAlignment = Alignment.CenterVertically,
       ) {
         Row(
           modifier = Modifier.weight(1f),
@@ -1882,32 +1952,37 @@ private fun OperationalDispatchCard(
           Surface(
             color = routeSpec?.primary ?: MaterialTheme.colorScheme.primary,
             shape = CircleShape,
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier.size(36.dp),
           ) {
             Box(contentAlignment = Alignment.Center) {
               Icon(
                 imageVector = Icons.Rounded.LocalShipping,
                 contentDescription = null,
                 tint = routeSpec?.contrastInk ?: MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(19.dp),
               )
             }
           }
 
-          Column(modifier = Modifier.weight(1f)) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
+          Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              text = vehicleTitle,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+            AnimatedVisibility(
+              visible = isExpanded,
+              enter = fadeIn(animationSpec = tween(durationMillis = 180)),
+              exit = fadeOut(animationSpec = tween(durationMillis = 140)),
             ) {
-              Text(
-                text = vehicleTitle,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-              )
               Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 shape = RoundedCornerShape(999.dp),
@@ -1922,6 +1997,63 @@ private fun OperationalDispatchCard(
                 )
               }
             }
+          }
+        }
+
+        Spacer(modifier = Modifier.width(6.dp))
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(999.dp),
+          ) {
+            Text(
+              text = "Total: ${snapshot.totalOrderedPacks} pk • ${snapshot.shopsPackedCount}/${snapshot.totalShopsCount}",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            )
+          }
+          Icon(
+            imageVector = Icons.Rounded.ExpandMore,
+            contentDescription = if (isExpanded) "Collapse vehicle details" else "Expand vehicle details",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+              .size(20.dp)
+              .rotate(chevronRotation),
+          )
+        }
+      }
+
+      AnimatedVisibility(
+        visible = isExpanded,
+        enter = expandVertically(
+          animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+          expandFrom = Alignment.Top,
+        ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+        exit = shrinkVertically(
+          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+          shrinkTowards = Alignment.Top,
+        ) + fadeOut(animationSpec = tween(durationMillis = 140)),
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .testTag("packing_operational_banner_details"),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
             val bayAndVehicleDetails = buildString {
               append(route?.stagingBay ?: "Central Warehouse Hub")
               if (!parsedVehicle?.extraDetails.isNullOrBlank()) {
@@ -1935,160 +2067,161 @@ private fun OperationalDispatchCard(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
             )
-          }
-        }
 
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          if (onEditVehicleClick != null) {
-            Surface(
-              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-              shape = CircleShape,
-              modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .size(34.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onEditVehicleClick)
-                .testTag("packing_edit_vehicle_button"),
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  imageVector = Icons.Rounded.Edit,
-                  contentDescription = "Edit vehicle and route details",
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(17.dp),
+              if (onEditVehicleClick != null) {
+                Surface(
+                  color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                  shape = CircleShape,
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onEditVehicleClick)
+                    .testTag("packing_edit_vehicle_button"),
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                      imageVector = Icons.Rounded.Edit,
+                      contentDescription = "Edit vehicle and route details",
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(17.dp),
+                    )
+                  }
+                }
+              }
+              Column(horizontalAlignment = Alignment.End) {
+                Text(
+                  text = todayDisplay,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = route?.dispatchWindow?.substringBefore("–")?.trim()?.let { "Depart $it" }
+                    ?: "Same-day",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
             }
           }
-          Column(horizontalAlignment = Alignment.End) {
-            Text(
-              text = todayDisplay,
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-              text = route?.dispatchWindow?.substringBefore("–")?.trim()?.let { "Depart $it" }
-                ?: "Same-day",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-      }
 
-      // Crew Details Row
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Person,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(15.dp),
-          )
-          Text(
-            text = "Driver: ${route?.driverName ?: "All Route Drivers"}",
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-        }
-        if (route != null) {
+          // Crew Details Row
           Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
           ) {
-            RouteColorDot(spec = routeSpec!!, size = 10.dp)
-            Text(
-              text = route.driverPhone,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Person,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(15.dp),
+              )
+              Text(
+                text = "Driver: ${route?.driverName ?: "All Route Drivers"}",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+            }
+            if (route != null) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+              ) {
+                RouteColorDot(spec = routeSpec!!, size = 10.dp)
+                Text(
+                  text = route.driverPhone,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+
+          // Payload Weight & Progress Bar
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Scale,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(14.dp),
+                )
+                Text(
+                  text = String.format(
+                    Locale.US,
+                    "Payload Weight: %.1f kg / %.0f kg",
+                    snapshot.payloadWeightKg,
+                    snapshot.maxPayloadKg,
+                  ),
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+              }
+              Text(
+                text = "${snapshot.payloadPercent}% Payload",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+            LinearProgressIndicator(
+              progress = { snapshot.payloadPercent / 100f },
+              color = routeSpec?.primary ?: MaterialTheme.colorScheme.primary,
+              trackColor = MaterialTheme.colorScheme.surfaceVariant,
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(999.dp)),
             )
           }
-        }
-      }
 
-      // Payload Weight & Progress Bar
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
+          // 3 KPI Summary Tiles
           Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Icon(
-              imageVector = Icons.Rounded.Scale,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(14.dp),
+            KpiMiniTile(
+              label = "Shops Packed",
+              value = "${snapshot.shopsPackedCount} / ${snapshot.totalShopsCount}",
+              valueColor = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.weight(1f),
             )
-            Text(
-              text = String.format(
-                Locale.US,
-                "Payload Weight: %.1f kg / %.0f kg",
-                snapshot.payloadWeightKg,
-                snapshot.maxPayloadKg,
-              ),
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurface,
+            KpiMiniTile(
+              label = "Total Packets",
+              value = "${snapshot.totalOrderedPacks} pk",
+              valueColor = MaterialTheme.colorScheme.onSurface,
+              modifier = Modifier.weight(1f),
+            )
+            KpiMiniTile(
+              label = "Staged Crates",
+              value = "${snapshot.stagedCratesCount} Crates",
+              valueColor = MaterialTheme.colorScheme.secondary,
+              modifier = Modifier.weight(1f),
             )
           }
-          Text(
-            text = "${snapshot.payloadPercent}% Payload",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-          )
         }
-        LinearProgressIndicator(
-          progress = { snapshot.payloadPercent / 100f },
-          color = routeSpec?.primary ?: MaterialTheme.colorScheme.primary,
-          trackColor = MaterialTheme.colorScheme.surfaceVariant,
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(6.dp)
-            .clip(RoundedCornerShape(999.dp)),
-        )
-      }
-
-      // 3 KPI Summary Tiles
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        KpiMiniTile(
-          label = "Shops Packed",
-          value = "${snapshot.shopsPackedCount} / ${snapshot.totalShopsCount}",
-          valueColor = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.weight(1f),
-        )
-        KpiMiniTile(
-          label = "Total Packets",
-          value = "${snapshot.totalOrderedPacks} pk",
-          valueColor = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.weight(1f),
-        )
-        KpiMiniTile(
-          label = "Staged Crates",
-          value = "${snapshot.stagedCratesCount} Crates",
-          valueColor = MaterialTheme.colorScheme.secondary,
-          modifier = Modifier.weight(1f),
-        )
       }
     }
   }
@@ -2133,8 +2266,10 @@ private fun KpiMiniTile(
 @Composable
 private fun EmptyPackingStateCard(
   hasOrders: Boolean,
+  allPendingComplete: Boolean = false,
   onNavigateToOrders: () -> Unit,
   onClearFilters: (() -> Unit)? = null,
+  clearButtonLabel: String = "Reset Filters",
 ) {
   Card(
     shape = RoundedCornerShape(14.dp),
@@ -2151,26 +2286,34 @@ private fun EmptyPackingStateCard(
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Icon(
-        imageVector = Icons.Rounded.Inventory2,
+        imageVector = if (allPendingComplete) Icons.Rounded.CheckCircle else Icons.Rounded.Inventory2,
         contentDescription = null,
-        tint = MaterialTheme.colorScheme.primary,
+        tint = if (allPendingComplete) MaterialTheme.semanticColors.success else MaterialTheme.colorScheme.primary,
         modifier = Modifier.size(30.dp),
       )
       Text(
-        text = if (hasOrders) "No shop orders match your filter" else "No orders queued on this route",
+        text = when {
+          allPendingComplete -> "All pending orders are packed"
+          hasOrders -> "No shop orders match your filter"
+          else -> "No orders queued on this route"
+        },
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,
       )
       Text(
-        text = "Select another route above or confirm shop orders to populate packing quantities.",
+        text = if (allPendingComplete) {
+          "Switch to Packed to review or reprint completed shop slips, or add new orders."
+        } else {
+          "Select another route above or confirm shop orders to populate packing quantities."
+        },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onClearFilters != null) {
           Button(onClick = onClearFilters, shape = RoundedCornerShape(10.dp)) {
-            Text("Reset Filters")
+            Text(clearButtonLabel)
           }
         }
         OutlinedButton(onClick = onNavigateToOrders, shape = RoundedCornerShape(10.dp)) {

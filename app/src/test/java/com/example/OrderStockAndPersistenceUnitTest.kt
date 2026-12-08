@@ -236,8 +236,8 @@ class OrderStockAndPersistenceUnitTest {
         )
       ).getOrThrow()
 
-      // Reassign starter shop seed_shop_1 to the custom route as well
-      session1.updateShopRoute("seed_shop_1", customRoute.id).getOrThrow()
+      // Reassign starter shop local_shop_1 to the custom route as well
+      session1.updateShopRoute("local_shop_1", customRoute.id).getOrThrow()
 
       // Session 2 (Simulate reopening the app with a fresh LocalTestRepository on the same Room DB)
       val session2 = SyncCoordinatorRepository(
@@ -257,7 +257,7 @@ class OrderStockAndPersistenceUnitTest {
       val reopenedShops = session2.observeShops(LocalTestRepository.LOCAL_UID).first()
       assertEquals(customRoute.id, reopenedShops.firstOrNull { it.id == newShopId }?.routeId)
       assertEquals("Fort Bakery Persistent", reopenedShops.firstOrNull { it.id == newShopId }?.name)
-      assertEquals(customRoute.id, reopenedShops.firstOrNull { it.id == "seed_shop_1" }?.routeId)
+      assertEquals(customRoute.id, reopenedShops.firstOrNull { it.id == "local_shop_1" }?.routeId)
 
       // Verify Cloud sync queue for routes (offline -> online)
       var isOnline = false
@@ -352,7 +352,7 @@ class OrderStockAndPersistenceUnitTest {
   }
 
   @Test
-  fun orderScreen_cancelOrderButtonShowsConfirmationAndCancelsActiveOrderOnly() {
+  fun orderScreen_deleteOrderReplacesDuplicateCancelAndRestoresStockViaDelete() {
     val shop = Shop(
       id = "shop_1",
       shopCode = "SHP-101",
@@ -378,7 +378,7 @@ class OrderStockAndPersistenceUnitTest {
       status = OrderStatus.REJECTED,
     )
 
-    var cancelledTarget: OrderRecord? = null
+    var deletedTarget: OrderRecord? = null
     composeTestRule.setContent {
       HomelyTheme(darkTheme = false) {
         OrderScreen(
@@ -386,7 +386,7 @@ class OrderStockAndPersistenceUnitTest {
           orders = listOf(confirmedOrder, cancelledOrder),
           onPlaceOrderClick = {},
           onMarkInquiryStatus = { _, _, _ -> },
-          onCancelOrderClick = { cancelledTarget = it },
+          onDeleteOrderClick = { deletedTarget = it },
         )
       }
     }
@@ -395,13 +395,15 @@ class OrderStockAndPersistenceUnitTest {
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithText("Cancelled").assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodes(androidx.compose.ui.test.hasTestTag("cancel_order_ORD-7701")).fetchSemanticsNodes().size)
     assertEquals(0, composeTestRule.onAllNodes(androidx.compose.ui.test.hasTestTag("cancel_order_ORD-7702")).fetchSemanticsNodes().size)
 
-    composeTestRule.onNodeWithTag("cancel_order_ORD-7701").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("delete_order_ORD-7701").assertIsDisplayed().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Cancel Order?").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("confirm_cancel_order_button").performClick()
+    composeTestRule.onNodeWithText("Delete Order?").assertIsDisplayed()
+    composeTestRule.onNodeWithText("restore stock for active orders", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("confirm_delete_order_button").performClick()
     composeTestRule.waitForIdle()
-    assertEquals("ord_conf_1", cancelledTarget?.id)
+    assertEquals("ord_conf_1", deletedTarget?.id)
   }
 }

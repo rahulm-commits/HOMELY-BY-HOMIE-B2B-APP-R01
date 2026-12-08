@@ -1,5 +1,6 @@
 package com.example.data.model
 
+import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.Exclude
@@ -12,6 +13,7 @@ private val isoDateFormatLocal = ThreadLocal.withInitial {
   SimpleDateFormat("yyyy-MM-dd", Locale.US)
 }
 
+@Keep
 @IgnoreExtraProperties
 data class Shop(
   @DocumentId val id: String = "",
@@ -55,6 +57,7 @@ object InquiryStatus {
   const val NO_ORDER = "no_order"
 }
 
+@Keep
 @IgnoreExtraProperties
 data class OrderRecord(
   @DocumentId val id: String = "",
@@ -82,6 +85,7 @@ object OrderStatus {
   const val REJECTED = "rejected"
 }
 
+@Keep
 @IgnoreExtraProperties
 data class StockItem(
   @DocumentId val id: String = "",
@@ -97,6 +101,7 @@ data class StockItem(
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
+@Keep
 @IgnoreExtraProperties
 data class OperationsMeta(
   @DocumentId val id: String = "",
@@ -229,6 +234,7 @@ object SnackCatalog {
   )
 }
 
+@Keep
 @IgnoreExtraProperties
 data class ProductVariant(
   val sku: String = "",
@@ -244,6 +250,7 @@ object ProductStatus {
   const val DRAFT = "draft"
 }
 
+@Keep
 @IgnoreExtraProperties
 data class Product(
   @DocumentId val id: String = "",
@@ -641,6 +648,7 @@ object SupplierBillStatus {
   const val SETTLED = "settled"
 }
 
+@Keep
 @IgnoreExtraProperties
 data class PaymentTransaction(
   @DocumentId val id: String = "",
@@ -664,6 +672,7 @@ data class PaymentTransaction(
   @get:Exclude val isPendingSync: Boolean = false,
 )
 
+@Keep
 @IgnoreExtraProperties
 data class SupplierBill(
   @DocumentId val id: String = "",
@@ -1061,6 +1070,7 @@ object SupplierStatus {
   const val DELETED = "deleted"
 }
 
+@Keep
 @IgnoreExtraProperties
 data class Supplier(
   @DocumentId val id: String = "",

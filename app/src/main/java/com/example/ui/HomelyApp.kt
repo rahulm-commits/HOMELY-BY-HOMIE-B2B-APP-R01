@@ -1,10 +1,12 @@
 package com.example.ui
 
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,6 +42,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.R
+import com.example.data.datamanagement.DmcDatabase
+import com.example.data.datamanagement.DmcRepository
+import com.example.data.datamanagement.DmcSecurityManager
 import com.example.data.local.ServerConfigStore
 import com.example.data.local.HomelyDatabase
 import com.example.data.model.PaymentDirection
@@ -56,6 +62,8 @@ import com.example.ui.auth.signOutUser
 import com.example.ui.components.AppDestination
 import com.example.ui.components.HomelyBottomBar
 import com.example.ui.components.isNetworkAvailable
+import com.example.ui.datamanagement.DmcMainScreen
+import com.example.ui.datamanagement.DmcViewModel
 import com.example.ui.screens.AddEditProductScreen
 import com.example.ui.screens.AddEditShopScreen
 import com.example.ui.screens.AddEditSupplierScreen
@@ -78,6 +86,10 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -89,6 +101,7 @@ const val ROUTE_ADD_EDIT_PRODUCT = "add_edit_product?productId={productId}"
 const val ROUTE_ADD_EDIT_SUPPLIER = "add_edit_supplier?supplierId={supplierId}"
 const val ROUTE_PLACE_ORDER = "place_order/{shopId}?orderId={orderId}"
 const val ROUTE_SYNC_SERVERS = "sync_servers"
+const val ROUTE_DATA_MANAGEMENT_CENTRE = "data_management_centre"
 
 internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
   val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -120,6 +133,7 @@ fun HomelyApp(auth: FirebaseAuth = Firebase.auth) {
       AuthenticatedAppShell(
         currentUserId = LocalTestRepository.LOCAL_UID,
         userDisplayName = "Local Tester (No Login)",
+        userEmail = "",
         isLocalTestMode = true,
         onExitTestMode = { isTestModeBypass = false },
       )
@@ -130,6 +144,7 @@ fun HomelyApp(auth: FirebaseAuth = Firebase.auth) {
       AuthenticatedAppShell(
         currentUserId = authUser.uid,
         userDisplayName = authUser.displayName ?: authUser.email ?: "",
+        userEmail = authUser.email ?: "",
         isLocalTestMode = false,
         onExitTestMode = {},
       )
@@ -141,6 +156,7 @@ fun HomelyApp(auth: FirebaseAuth = Firebase.auth) {
 private fun AuthenticatedAppShell(
   currentUserId: String,
   userDisplayName: String,
+  userEmail: String = "",
   isLocalTestMode: Boolean,
   onExitTestMode: () -> Unit,
 ) {
@@ -148,31 +164,34 @@ private fun AuthenticatedAppShell(
   val scope = rememberCoroutineScope()
   val credentialManager = remember(context) { CredentialManager.create(context) }
 
+  val sharedDeps = remember(context, currentUserId, isLocalTestMode) {
+    val app = context.applicationContext
+    val primary = if (isLocalTestMode) {
+      LocalTestRepository()
+    } else {
+      val databaseId = app.getString(R.string.firestore_database_id)
+      val db = FirebaseFirestore.getInstance(databaseId)
+      HomelyRepository(db, Firebase.auth)
+    }
+    val roomDb = HomelyDatabase.getInstance(app)
+    val configStore = ServerConfigStore(app)
+    val coordinator = SyncCoordinatorRepository(
+      appContext = app,
+      primary = primary,
+      dao = roomDb.homelyDao(),
+      configStore = configStore,
+      laptopClient = LaptopServerClient(),
+      currentUserId = currentUserId,
+      isLocalTestMode = isLocalTestMode,
+    )
+    Triple(roomDb, configStore, coordinator)
+  }
+
   val viewModel: HomelyViewModel = viewModel(
     key = "$currentUserId:$isLocalTestMode",
     factory = viewModelFactory {
       initializer {
-        val app = checkNotNull(this[APPLICATION_KEY]) {
-          "APPLICATION_KEY missing from CreationExtras"
-        }
-        val primary = if (isLocalTestMode) {
-          LocalTestRepository()
-        } else {
-          val databaseId = app.getString(R.string.firestore_database_id)
-          val db = FirebaseFirestore.getInstance(databaseId)
-          HomelyRepository(db, Firebase.auth)
-        }
-        val roomDb = HomelyDatabase.getInstance(app)
-        val coordinator = SyncCoordinatorRepository(
-          appContext = app,
-          primary = primary,
-          dao = roomDb.homelyDao(),
-          configStore = ServerConfigStore(app),
-          laptopClient = LaptopServerClient(),
-          currentUserId = currentUserId,
-          isLocalTestMode = isLocalTestMode,
-        )
-        HomelyViewModel(coordinator, currentUserId)
+        HomelyViewModel(sharedDeps.third, currentUserId)
       }
     },
   )
@@ -264,6 +283,16 @@ private fun AuthenticatedAppShell(
   var isMoreExpanded by remember { mutableStateOf(false) }
   var paymentInitialDirection by rememberSaveable { mutableStateOf(PaymentDirection.COLLECT) }
   var isSigningIn by remember { mutableStateOf(false) }
+  var routesHavePendingStopOrder by remember { mutableStateOf(false) }
+  var routeLeavePromptTrigger by remember { mutableIntStateOf(0) }
+  var pendingRouteExitNavigation by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+  LaunchedEffect(currentTab) {
+    if (currentTab != AppDestination.ROUTES) {
+      routesHavePendingStopOrder = false
+      pendingRouteExitNavigation = null
+    }
+  }
 
   val triggerGoogleSignIn: () -> Unit = {
     if (!isSigningIn) {
@@ -280,7 +309,14 @@ private fun AuthenticatedAppShell(
           scope.launch { snackbarHostState.showSnackbar(msg) }
         },
         scope = scope,
-        onAuthCancelled = { isSigningIn = false },
+        onAuthCancelled = {
+          isSigningIn = false
+          scope.launch {
+            snackbarHostState.showSnackbar(
+              "Google Sign-In was cancelled or no Google account is active on this device. Check Settings > Accounts or use Laptop Server sync."
+            )
+          }
+        },
       )
     }
   }
@@ -307,8 +343,17 @@ private fun AuthenticatedAppShell(
             isMoreExpanded = isMoreExpanded,
             onToggleMore = { isMoreExpanded = !isMoreExpanded },
             onSelectDestination = { dest ->
-              currentTab = dest
-              isMoreExpanded = false
+              if (currentTab == AppDestination.ROUTES && dest != AppDestination.ROUTES && routesHavePendingStopOrder) {
+                isMoreExpanded = false
+                pendingRouteExitNavigation = {
+                  currentTab = dest
+                  isMoreExpanded = false
+                }
+                routeLeavePromptTrigger++
+              } else {
+                currentTab = dest
+                isMoreExpanded = false
+              }
             },
           )
         },
@@ -415,9 +460,6 @@ private fun AuthenticatedAppShell(
                   onDeleteOrderClick = { order ->
                     viewModel.deleteOrder(order)
                   },
-                  onCancelOrderClick = { order ->
-                    viewModel.cancelOrder(order)
-                  },
                   onMarkInquiryStatus = { shopId, status, label ->
                     viewModel.updateShopInquiryStatus(shopId, status, label)
                   },
@@ -437,6 +479,18 @@ private fun AuthenticatedAppShell(
                   },
                   onOpenSyncServers = {
                     navController.navigate(ROUTE_SYNC_SERVERS)
+                  },
+                  externalLeaveTrigger = routeLeavePromptTrigger,
+                  onPendingStopOrderChanged = { hasPending ->
+                    routesHavePendingStopOrder = hasPending
+                  },
+                  onPendingLeaveResolved = {
+                    val nextNav = pendingRouteExitNavigation
+                    pendingRouteExitNavigation = null
+                    nextNav?.invoke()
+                  },
+                  onPendingLeaveCancelled = {
+                    pendingRouteExitNavigation = null
                   },
                 )
 
@@ -786,6 +840,76 @@ private fun AuthenticatedAppShell(
         onDeletePendingSupplierBill = { localId -> viewModel.deletePendingSupplierBill(localId) },
         onDeletePendingSupplier = { localId -> viewModel.deletePendingSupplier(localId) },
         onDeletePendingRoute = { routeId -> viewModel.deletePendingRoute(routeId) },
+        onLoadBackupJson = { viewModel.buildFullBackupJson() },
+        onExportBackupFile = { json ->
+          runCatching {
+            val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val outFile = File(exportsDir, "homely_backup_$ts.json")
+            outFile.writeText(json, Charsets.UTF_8)
+            val uri = FileProvider.getUriForFile(
+              context,
+              "${context.packageName}.fileprovider",
+              outFile,
+            )
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+              type = "application/json"
+              putExtra(Intent.EXTRA_STREAM, uri)
+              putExtra(Intent.EXTRA_SUBJECT, "Homely by Homie Backup ($ts)")
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(
+              Intent.createChooser(shareIntent, "Save or Share Homely JSON Backup").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              }
+            )
+          }.onFailure { err ->
+            scope.launch {
+              snackbarHostState.showSnackbar("Backup export failed: ${err.localizedMessage ?: "Unknown error"}")
+            }
+          }
+        },
+        onOpenDataManagementCentre = {
+          navController.navigate(ROUTE_DATA_MANAGEMENT_CENTRE)
+        },
+        onBack = { navController.popBackStack() },
+      )
+    }
+
+    composable(ROUTE_DATA_MANAGEMENT_CENTRE) {
+      val dmcViewModel: DmcViewModel = viewModel(
+        key = "dmc:$currentUserId:$isLocalTestMode",
+        factory = viewModelFactory {
+          initializer {
+            val app = checkNotNull(this[APPLICATION_KEY]) {
+              "APPLICATION_KEY missing from CreationExtras"
+            }
+            val (roomDb, configStore, coordinator) = sharedDeps
+            val dmcDb = DmcDatabase.getInstance(app)
+            val dmcRepo = DmcRepository(
+              context = app,
+              dataSource = coordinator,
+              homelyDao = roomDb.homelyDao(),
+              serverConfigStore = configStore,
+              dmcDao = dmcDb.dmcDao(),
+              securityManager = DmcSecurityManager(app),
+              currentUserId = currentUserId,
+              isLocalTestMode = isLocalTestMode,
+              isOnlineProvider = { isNetworkAvailable(app) },
+              orderRestoreHandler = { order -> coordinator.restoreOrderFromBackup(order) },
+            )
+            DmcViewModel(
+              dmcRepository = dmcRepo,
+              serverConfigStore = configStore,
+              currentUserEmail = userEmail,
+              currentDisplayName = userDisplayName,
+              isLocalTestMode = isLocalTestMode,
+            )
+          }
+        },
+      )
+      DmcMainScreen(
+        viewModel = dmcViewModel,
         onBack = { navController.popBackStack() },
       )
     }

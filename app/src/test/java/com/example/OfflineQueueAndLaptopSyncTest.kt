@@ -5,14 +5,18 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.ServerConfigStore
 import com.example.data.local.HomelyDatabase
+import com.example.data.model.DeliveryRoute
+import com.example.data.model.OrderRecord
 import com.example.data.model.PaymentTransaction
 import com.example.data.model.Product
 import com.example.data.model.RoutesCatalog
 import com.example.data.model.Shop
+import com.example.data.model.StockItem
 import com.example.data.model.Supplier
 import com.example.data.model.SupplierBill
 import com.example.data.remote.LaptopServerClient
 import com.example.data.repository.LocalTestRepository
+import com.example.data.repository.RemoteCloudAdapter
 import com.example.data.repository.SyncCoordinatorRepository
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
@@ -23,6 +27,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -349,5 +355,155 @@ class OfflineQueueAndLaptopSyncTest {
     assertTrue(laptopPaymentsStore.containsKey("offline_pay_1"))
     assertTrue(laptopSuppliersStore.containsKey("offline_sup_1"))
     assertTrue(laptopBillsStore.containsKey("offline_bill_1"))
+  }
+
+  @Test
+  fun fullBackupJsonSnapshot_andPullGuardPreserveUnsyncedEdits() = runBlocking {
+    val laptopUrl = "http://127.0.0.1:${mockLaptopServer.address.port}"
+    // Seed server with shop_guard_1 having original name
+    laptopShopsStore["shop_guard_1"] = JSONObject(
+      mapOf(
+        "id" to "shop_guard_1",
+        "shopCode" to "SHP-GRD",
+        "name" to "Stale Server Name",
+        "ownerName" to "Raju",
+        "phone" to "9847001122",
+        "address" to "Kannur",
+        "pinCode" to "670001",
+        "routeId" to RoutesCatalog.R01_KANNUR_BANGALORE,
+        "status" to "active",
+        "inquiryStatus" to "pending_inquiry",
+        "updatedAtMillis" to 1000L,
+      )
+    )
+
+    // Edit shop_guard_1 offline while laptop is unreachable so it stays unsynced on phone
+    coordinator.updateServerSettings(
+      globalSyncEnabled = false,
+      laptopServerEnabled = true,
+      laptopServerUrl = "http://127.0.0.1:1",
+      laptopApiToken = "",
+      autoDeleteSyncedFromPhone = false,
+    )
+    coordinator.saveShop(
+      Shop(
+        id = "shop_guard_1",
+        shopCode = "SHP-GRD",
+        name = "Updated On Phone Name",
+        ownerName = "Raju",
+        phone = "9847001122",
+        address = "Kannur",
+        pinCode = "670001",
+        routeId = RoutesCatalog.R01_KANNUR_BANGALORE,
+      )
+    )
+
+    // Now point to live laptop server and run Pull — unsynced phone edit must not be overwritten
+    coordinator.updateServerSettings(
+      globalSyncEnabled = false,
+      laptopServerEnabled = true,
+      laptopServerUrl = laptopUrl,
+      laptopApiToken = "",
+      autoDeleteSyncedFromPhone = false,
+    )
+    coordinator.pullFromLaptopServer()
+
+    val shopsAfterPull = coordinator.observeShops(LocalTestRepository.LOCAL_UID).first()
+    val guarded = shopsAfterPull.first { it.id == "shop_guard_1" }
+    assertEquals("Updated On Phone Name", guarded.name)
+
+    val backupJson = coordinator.buildFullBackupSnapshotJson()
+    val parsed = JSONObject(backupJson)
+    assertEquals("Homely by Homie", parsed.getString("app"))
+    assertTrue(parsed.has("shops"))
+    assertTrue(parsed.has("orders"))
+    assertTrue(parsed.has("routes"))
+    assertTrue(parsed.has("products"))
+    assertTrue(parsed.has("payments"))
+    assertTrue(parsed.has("suppliers"))
+    assertTrue(parsed.has("supplierBills"))
+    assertTrue(parsed.getJSONObject("pendingCounts").getInt("shops") >= 1)
+  }
+
+  @Test
+  fun signedInCloudSync_canonicalizesStarterIdsAndRecoversMissingStockDoc() = runBlocking {
+    // 1. Offline edits in Test Mode against starter IDs local_shop_1 & local_stk_1
+    coordinator.updateServerSettings(
+      globalSyncEnabled = true,
+      laptopServerEnabled = false,
+      laptopServerUrl = "",
+      laptopApiToken = "",
+      autoDeleteSyncedFromPhone = false,
+    )
+    coordinator.updateShopRoute("local_shop_1", RoutesCatalog.R02_KANNUR_KOZHIKODE)
+    coordinator.updateStockQuantity("local_stk_1", 77)
+
+    assertEquals(1, coordinator.observePendingShops().first().size)
+    assertEquals(1, coordinator.observePendingStockUpdates().first().size)
+
+    // 2. User signs in with Google -> signed-in coordinator with FakeRemoteCloudAdapter
+    val upsertedShopIds = mutableListOf<String>()
+    val updatedStockCalls = mutableListOf<Triple<String, Int, StockItem?>>()
+    val fakeCloud = object : RemoteCloudAdapter {
+      override suspend fun upsertShop(shop: Shop, isUpdate: Boolean): Result<String> {
+        upsertedShopIds.add(shop.id)
+        return Result.success(shop.id)
+      }
+      override suspend fun updateShopRoute(shopId: String, newRouteId: String) = Result.success(Unit)
+      override suspend fun updateShopStatus(shopId: String, newStatus: String) = Result.success(Unit)
+      override suspend fun updateShopInquiryStatus(shopId: String, inquiryStatus: String, markCalledToday: Boolean) = Result.success(Unit)
+      override suspend fun placeRawOrder(
+        orderDocId: String, orderCode: String, shopId: String, shopCode: String,
+        shopName: String, routeId: String, status: String, totalAmount: Double,
+        itemCount: Int, itemsSummary: String, orderDate: String, note: String,
+      ) = Result.success(orderDocId)
+      override suspend fun updateOrderStatus(orderId: String, newStatus: String, note: String?) = Result.success(Unit)
+      override suspend fun updateOrderDetails(orderId: String, totalAmount: Double, itemCount: Int, itemsSummary: String, note: String) = Result.success(Unit)
+      override suspend fun deleteOrder(orderId: String) = Result.success(Unit)
+      override suspend fun updateStockQuantity(stockId: String, newQuantity: Int) =
+        updateStockQuantity(stockId, newQuantity, null)
+      override suspend fun updateStockQuantity(stockId: String, newQuantity: Int, fallbackStock: StockItem?): Result<Unit> {
+        updatedStockCalls.add(Triple(stockId, newQuantity, fallbackStock))
+        return Result.success(Unit)
+      }
+      override suspend fun upsertProduct(product: Product, isUpdate: Boolean) = Result.success(product.id)
+      override suspend fun updateProductStatus(productId: String, newStatus: String) = Result.success(Unit)
+      override suspend fun updateProductStock(productId: String, newQuantity: Int) = Result.success(Unit)
+      override suspend fun fetchShopsOnce(userId: String) = Result.success(emptyList<Shop>())
+      override suspend fun fetchOrdersOnce(userId: String) = Result.success(emptyList<OrderRecord>())
+      override suspend fun fetchProductsOnce(userId: String) = Result.success(emptyList<Product>())
+      override suspend fun upsertPayment(payment: PaymentTransaction, isUpdate: Boolean) = Result.success(payment.id)
+      override suspend fun upsertSupplierBill(bill: SupplierBill, isUpdate: Boolean) = Result.success(bill.id)
+      override suspend fun upsertSupplier(supplier: Supplier, isUpdate: Boolean) = Result.success(supplier.id)
+      override suspend fun updateSupplierStatus(supplierId: String, newStatus: String) = Result.success(Unit)
+      override suspend fun fetchPaymentsOnce(userId: String) = Result.success(emptyList<PaymentTransaction>())
+      override suspend fun fetchSupplierBillsOnce(userId: String) = Result.success(emptyList<SupplierBill>())
+      override suspend fun fetchSuppliersOnce(userId: String) = Result.success(emptyList<Supplier>())
+      override suspend fun upsertRoute(route: DeliveryRoute, isUpdate: Boolean) = Result.success(route.id)
+      override suspend fun fetchRoutesOnce(userId: String) = Result.success(emptyList<DeliveryRoute>())
+      override suspend fun seedStarterDataIfNeeded() = Result.success(Unit)
+    }
+
+    val signedInCoordinator = SyncCoordinatorRepository(
+      appContext = context,
+      primary = LocalTestRepository(),
+      dao = roomDb.homelyDao(),
+      configStore = configStore,
+      laptopClient = LaptopServerClient(),
+      currentUserId = "google_uid_sync_test",
+      isLocalTestMode = false,
+      cloudAdapter = fakeCloud,
+      isOnlineProvider = { true },
+    )
+
+    val result = signedInCoordinator.syncAllPending()
+    assertEquals(0, result.remainingPendingCount)
+    assertTrue("Expected seed_shop_1 in upsertedShopIds=$upsertedShopIds", upsertedShopIds.contains("seed_shop_1"))
+    assertFalse("Did not expect local_shop_1 in upsertedShopIds", upsertedShopIds.contains("local_shop_1"))
+    assertEquals(1, updatedStockCalls.size)
+    assertEquals("seed_stock_1", updatedStockCalls.first().first)
+    assertEquals(77, updatedStockCalls.first().second)
+    assertNotNull(updatedStockCalls.first().third)
+    assertEquals(0, signedInCoordinator.observePendingStockUpdates().first().size)
   }
 }

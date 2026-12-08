@@ -41,6 +41,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 sealed interface UiState<out T> {
   data object Loading : UiState<Nothing>
@@ -955,6 +957,30 @@ class HomelyViewModel(
       coord.deletePendingRouteById(routeId)
       _feedback.tryEmit("Removed route from phone queue")
     }
+  }
+
+  suspend fun buildFullBackupJson(): String {
+    coordinator?.let { return it.buildFullBackupSnapshotJson() }
+    val root = JSONObject()
+    root.put("app", "Homely by Homie")
+    root.put("exportedAtMillis", System.currentTimeMillis())
+    root.put("userId", currentUserId)
+    val shops = (shopsState.value as? UiState.Success)?.data.orEmpty()
+    val orders = (ordersState.value as? UiState.Success)?.data.orEmpty()
+    val products = (productsState.value as? UiState.Success)?.data.orEmpty()
+    val payments = (paymentsState.value as? UiState.Success)?.data.orEmpty()
+    val supplierBills = (supplierBillsState.value as? UiState.Success)?.data.orEmpty()
+    val suppliers = (suppliersState.value as? UiState.Success)?.data.orEmpty()
+    val routes = routesState.value
+    root.put("shopsCount", shops.size)
+    root.put("ordersCount", orders.size)
+    root.put("productsCount", products.size)
+    root.put("paymentsCount", payments.size)
+    root.put("supplierBillsCount", supplierBills.size)
+    root.put("suppliersCount", suppliers.size)
+    root.put("routesCount", routes.size)
+    root.put("shops", JSONArray(shops.map { JSONObject().put("id", it.id).put("shopCode", it.shopCode).put("name", it.name) }))
+    return root.toString(2)
   }
 
   fun onNetworkAvailable() {

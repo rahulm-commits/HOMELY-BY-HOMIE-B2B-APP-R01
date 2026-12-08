@@ -231,6 +231,7 @@ fun InteractiveRouteMapViewport(
   onUndoMapEdit: () -> Unit = {},
   onCancelMapEdit: () -> Unit = {},
   onSaveMapEdit: () -> Unit = {},
+  focusShopTrigger: Int = 0,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -307,6 +308,9 @@ fun InteractiveRouteMapViewport(
       userLongitude = userLongitude,
       recenterUserTrigger = recenterUserTrigger,
       fitBoundsTrigger = fitBoundsTrigger,
+      focusShopTrigger = focusShopTrigger,
+      focusTopObstructionDp = 86f,
+      focusBottomObstructionDp = if (!isEditMode && selectedShop != null) 140f else 0f,
       editingTargetRouteId = editDraft?.targetRouteId,
       onPinSelected = { shopId ->
         val tapped = previewShops.firstOrNull { it.id == shopId }
@@ -429,6 +433,7 @@ fun InteractiveRouteMapViewport(
                 CompactDropdownMenuItem(
                   text = "${route.name} ($count stops)",
                   selected = isSelected,
+                  modifier = Modifier.testTag("map_edit_dropdown_item_${route.id}"),
                   leadingIcon = { RouteColorDot(spec = spec, size = 12.dp) },
                   trailingIcon = if (isSelected) {
                     { Icon(Icons.Rounded.Check, contentDescription = null, tint = spec.primary, modifier = Modifier.size(15.dp)) }
@@ -468,51 +473,6 @@ fun InteractiveRouteMapViewport(
             onClick = onToggleFullscreen,
             modifier = Modifier.testTag("map_fullscreen_button"),
           )
-        }
-
-        // EDIT MODE ROUTE PILLS: Quick 1-tap route selection while keeping all shops visible
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .testTag("map_edit_route_pills_row"),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          previewRoutes.forEachIndexed { idx, route ->
-            val isTarget = editDraft.targetRouteId == route.id
-            val spec = RouteColorPalette.specForIndex(route.colorIndex)
-            val count = editDraft.stopCountForRoute(route.id)
-            val cleanRouteName = route.name.substringAfter(":").trim().ifBlank { route.name }
-            Surface(
-              color = if (isTarget) spec.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-              shape = RoundedCornerShape(999.dp),
-              border = BorderStroke(
-                width = if (isTarget) 1.5.dp else 1.dp,
-                color = if (isTarget && spec.secondary != null) spec.secondary else spec.primary.copy(alpha = 0.65f),
-              ),
-              shadowElevation = if (isTarget) 3.dp else 1.dp,
-              modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .clickable { onSelectEditTargetRoute(route.id) }
-                .testTag("map_edit_route_pill_${route.id}"),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-              ) {
-                RouteColorDot(spec = spec, size = 9.dp)
-                Text(
-                  text = "R${idx + 1} $cleanRouteName ($count)",
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = if (isTarget) FontWeight.Bold else FontWeight.SemiBold,
-                  color = if (isTarget) spec.contrastInk else MaterialTheme.colorScheme.onSurface,
-                  maxLines = 1,
-                )
-              }
-            }
-          }
         }
       } else {
         // NORMAL MODE TOP ROW 1: Route Filter Dropdown + Create Route "+" Button
@@ -596,6 +556,7 @@ fun InteractiveRouteMapViewport(
               CompactDropdownMenuItem(
                 text = "All Shops (${previewShops.size} shops)",
                 selected = allSelected,
+                modifier = Modifier.testTag("map_dropdown_item_all"),
                 leadingIcon = {
                   Box(
                     modifier = Modifier
@@ -616,6 +577,7 @@ fun InteractiveRouteMapViewport(
                 CompactDropdownMenuItem(
                   text = "${route.name} ($count shops)",
                   selected = isSelected,
+                  modifier = Modifier.testTag("map_dropdown_item_${route.id}"),
                   leadingIcon = { RouteColorDot(spec = spec, size = 12.dp) },
                   trailingIcon = if (isSelected) {
                     { Icon(Icons.Rounded.Check, contentDescription = null, tint = spec.primary, modifier = Modifier.size(15.dp)) }
@@ -828,76 +790,6 @@ fun InteractiveRouteMapViewport(
             )
           }
         }
-
-        // Direct On-Map Route Name Pills Strip ("All Shops" shows every shop + route numbered 1, 2, 3...)
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .testTag("map_route_name_pills_row"),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          val isAllSelected = selectedRouteId == RoutesCatalog.ALL
-          Surface(
-            color = if (isAllSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-            shape = RoundedCornerShape(999.dp),
-            border = BorderStroke(
-              width = 1.dp,
-              color = if (isAllSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-            ),
-            shadowElevation = 1.dp,
-            modifier = Modifier
-              .clip(RoundedCornerShape(999.dp))
-              .clickable { onSelectRouteFilter(RoutesCatalog.ALL) }
-              .testTag("map_route_pill_all"),
-          ) {
-            Text(
-              text = "All Shops (${previewShops.size})",
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.Bold,
-              color = if (isAllSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            )
-          }
-
-          previewRoutes.forEachIndexed { idx, route ->
-            val isRouteSelected = selectedRouteId == route.id
-            val spec = RouteColorPalette.specForIndex(route.colorIndex)
-            val count = previewShops.count { it.routeId == route.id }
-            val cleanRouteName = route.name.substringAfter(":").trim().ifBlank { route.name }
-            Surface(
-              color = if (isRouteSelected) spec.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-              shape = RoundedCornerShape(999.dp),
-              border = BorderStroke(
-                width = if (isRouteSelected) 1.5.dp else 1.dp,
-                color = if (isRouteSelected && spec.secondary != null) spec.secondary else spec.primary.copy(alpha = 0.65f),
-              ),
-              shadowElevation = if (isRouteSelected) 3.dp else 1.dp,
-              modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .clickable {
-                  onSelectRouteFilter(if (isRouteSelected) RoutesCatalog.ALL else route.id)
-                }
-                .testTag("map_route_pill_${route.id}"),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-              ) {
-                RouteColorDot(spec = spec, size = 9.dp)
-                Text(
-                  text = "R${idx + 1} $cleanRouteName ($count)",
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = if (isRouteSelected) FontWeight.Bold else FontWeight.SemiBold,
-                  color = if (isRouteSelected) spec.contrastInk else MaterialTheme.colorScheme.onSurface,
-                  maxLines = 1,
-                )
-              }
-            }
-          }
-        }
       }
     }
 
@@ -1103,7 +995,7 @@ fun InteractiveRouteMapViewport(
       exit = fadeOut() + slideOutVertically { it / 2 },
       modifier = Modifier
         .align(Alignment.BottomCenter)
-        .padding(start = 12.dp, end = 12.dp, bottom = 20.dp),
+        .padding(start = 10.dp, end = 10.dp, bottom = if (isFullscreen) 18.dp else 8.dp),
     ) {
       selectedShop?.let { shop ->
         val currentRoute = routeMap[shop.routeId]
@@ -1169,8 +1061,8 @@ private fun SelectedShopMapPopupCard(
     modifier = Modifier.fillMaxWidth(),
   ) {
     Column(
-      modifier = Modifier.padding(12.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.padding(10.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1352,7 +1244,7 @@ private fun SelectedShopMapPopupCard(
                 BorderStroke(1.dp, spec.primary.copy(alpha = 0.5f))
               } else null,
               modifier = Modifier
-                .height(38.dp)
+                .height(34.dp)
                 .clip(RoundedCornerShape(9.dp))
                 .clickable { onReassignRoute(route.id) }
                 .testTag("quick_assign_${route.id}"),

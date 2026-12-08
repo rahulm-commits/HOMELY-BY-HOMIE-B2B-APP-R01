@@ -7,15 +7,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -477,29 +479,54 @@ class RoutePlanningTest {
     }
 
     composeTestRule.waitForIdle()
-    // Route names are rendered directly inside the map viewport pill strip
-    composeTestRule.onNodeWithTag("map_route_name_pills_row").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("map_route_pill_${RoutesCatalog.R01_KANNUR_BANGALORE}").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("map_route_pill_${RoutesCatalog.R02_KANNUR_KOZHIKODE}").assertIsDisplayed()
+    // Only the route dropdown selector is rendered on the map (no duplicate route pill strip)
+    composeTestRule.onNodeWithTag("route_map_selector_dropdown").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("map_dropdown_item_${RoutesCatalog.R01_KANNUR_BANGALORE}").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("map_dropdown_item_${RoutesCatalog.R02_KANNUR_KOZHIKODE}").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(
+      0,
+      composeTestRule.onAllNodes(androidx.compose.ui.test.hasTestTag("map_route_name_pills_row")).fetchSemanticsNodes().size,
+    )
 
-    // Open Unallocated tab and assign directly inside the unallocated shop card
-    composeTestRule.onNodeWithTag("dispatch_tab_unallocated").performScrollTo().performClick()
+    // Verify route selection stays on top (no bottom My Routes selector tab)
+    assertEquals(
+      0,
+      composeTestRule.onAllNodes(hasTestTag("dispatch_tab_routes")).fetchSemanticsNodes().size,
+    )
+    composeTestRule.onNodeWithTag("dispatch_tab_shops").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("route_shop_list_scroll").assertIsDisplayed()
+
+    // Switch back to All Shops so unallocated shops appear in Shop List, select a shop and verify it is highlighted
+    composeTestRule.onNodeWithTag("route_map_selector_dropdown").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("map_dropdown_item_all").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("shop_list_item_SHP-101").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Selected").assertIsDisplayed()
+
+    // Open Unallocated tab (fixed above the scrollable shop list) and assign directly
+    composeTestRule.onNodeWithTag("dispatch_tab_unallocated").assertIsDisplayed().performClick()
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("unallocated_shop_card_SHP-101").performScrollTo()
+    composeTestRule.onNodeWithTag("route_shop_list_scroll")
+      .performScrollToNode(hasTestTag("unallocated_shop_card_SHP-101"))
     composeTestRule.onNodeWithTag("unalloc_assign_SHP-101_${RoutesCatalog.R01_KANNUR_BANGALORE}")
-      .performScrollTo()
       .performClick()
     composeTestRule.waitForIdle()
     assertEquals(listOf("s_unalloc_1" to RoutesCatalog.R01_KANNUR_BANGALORE), assignedEvents)
 
-    // Batch select SHP-102 and assign via batch bar
-    composeTestRule.onNodeWithTag("unallocated_shop_card_SHP-102").performScrollTo()
+    // Scroll shop list independently to SHP-102, batch select, and assign via fixed batch bar
+    composeTestRule.onNodeWithTag("route_shop_list_scroll")
+      .performScrollToNode(hasTestTag("unallocated_shop_card_SHP-102"))
     composeTestRule.onNodeWithTag("unalloc_check_SHP-102").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("unallocated_batch_assign_bar").performScrollTo().assertIsDisplayed()
+    // Top route dropdown stays pinned even while scrolling inside the shop list
+    composeTestRule.onNodeWithTag("route_map_selector_dropdown").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("unallocated_batch_assign_bar").assertIsDisplayed()
     composeTestRule.onNodeWithTag("batch_assign_route_${RoutesCatalog.R02_KANNUR_KOZHIKODE}")
-      .performScrollTo()
       .performClick()
     composeTestRule.waitForIdle()
     assertEquals(
@@ -663,9 +690,14 @@ class RoutePlanningTest {
     }
 
     composeTestRule.waitForIdle()
-    // Verify "All Shops" pill & on-map Edit controls are rendered directly on the map
-    composeTestRule.onNodeWithTag("map_route_pill_all").assertIsDisplayed()
-    composeTestRule.onNodeWithText("All Shops (2)").assertIsDisplayed()
+    // Verify "All Shops" dropdown & on-map Edit controls are rendered directly on the map without duplicate pills
+    composeTestRule.onNodeWithTag("route_map_selector_dropdown").assertIsDisplayed()
+    composeTestRule.onNodeWithText("All Shops").assertIsDisplayed()
+    composeTestRule.onNodeWithText("2 shops").assertIsDisplayed()
+    assertEquals(
+      0,
+      composeTestRule.onAllNodes(androidx.compose.ui.test.hasTestTag("map_route_name_pills_row")).fetchSemanticsNodes().size,
+    )
     composeTestRule.onNodeWithTag("map_edit_mode_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("map_surface_edit_chip").assertIsDisplayed()
 
@@ -674,13 +706,18 @@ class RoutePlanningTest {
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("map_edit_target_route_dropdown").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("map_edit_route_pills_row").assertIsDisplayed()
+    assertEquals(
+      0,
+      composeTestRule.onAllNodes(androidx.compose.ui.test.hasTestTag("map_edit_route_pills_row")).fetchSemanticsNodes().size,
+    )
     composeTestRule.onNodeWithTag("map_edit_action_bar").assertIsDisplayed()
     composeTestRule.onNodeWithTag("map_edit_undo_button").assertIsNotEnabled()
     composeTestRule.onNodeWithTag("map_edit_save_button").assertIsDisplayed()
 
-    // Choose Route 2 pill to update
-    composeTestRule.onNodeWithTag("map_edit_route_pill_${RoutesCatalog.R02_KANNUR_KOZHIKODE}").performClick()
+    // Choose Route 2 from the dropdown list to update
+    composeTestRule.onNodeWithTag("map_edit_target_route_dropdown").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("map_edit_dropdown_item_${RoutesCatalog.R02_KANNUR_KOZHIKODE}").performClick()
     composeTestRule.waitForIdle()
 
     // Click shop pin at center of map canvas -> assigns s2 to Route 2 and enables Undo
@@ -702,5 +739,264 @@ class RoutePlanningTest {
     assertTrue(savedRoutes.any { route ->
       route.id == RoutesCatalog.R02_KANNUR_KOZHIKODE && "s2" in route.stopOrderIds
     })
+  }
+
+  @Test
+  fun routePlanScreen_allowsRearrangingShopOrderByLongPressDragAndSaveIconSavesWithoutPopup() {
+    val routes = listOf(
+      DeliveryRoute(
+        id = RoutesCatalog.R01_KANNUR_BANGALORE,
+        name = "Route 1: Kannur - Bangalore",
+        vehicle = "KL-13-AB-1122",
+        maxCrates = 40,
+        colorIndex = 0,
+        stopOrderIds = listOf("s1", "s2"),
+      ),
+    )
+    val shops = listOf(
+      Shop(
+        id = "s1",
+        shopCode = "SHP-101",
+        name = "Alpha Bakery",
+        ownerName = "Rajan",
+        phone = "9845011223",
+        address = "Kannur",
+        pinCode = "670001",
+        routeId = RoutesCatalog.R01_KANNUR_BANGALORE,
+        latitude = 11.8745,
+        longitude = 75.3704,
+      ),
+      Shop(
+        id = "s2",
+        shopCode = "SHP-102",
+        name = "Beta Mart",
+        ownerName = "Anil",
+        phone = "9845099887",
+        address = "Thalassery",
+        pinCode = "670101",
+        routeId = RoutesCatalog.R01_KANNUR_BANGALORE,
+        latitude = 11.7491,
+        longitude = 75.4890,
+      ),
+    )
+    val savedRoutes = mutableListOf<DeliveryRoute>()
+
+    composeTestRule.setContent {
+      HomelyTheme {
+        RoutePlanScreen(
+          shops = shops,
+          routes = routes,
+          onSaveRoute = { route, _ -> savedRoutes += route },
+          onUpdateShopRoute = { _, _, _ -> },
+          onBulkAssignShopsToRoute = { _, _, _ -> },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    // Up/down arrow buttons are replaced by long-press drag handles
+    assertEquals(0, composeTestRule.onAllNodes(hasTestTag("route_move_down_SHP-101")).fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("drag_handle_SHP-101").assertIsDisplayed()
+
+    val item1Bounds = composeTestRule.onNodeWithTag("shop_list_item_SHP-101").fetchSemanticsNode().boundsInRoot
+    val item2Bounds = composeTestRule.onNodeWithTag("shop_list_item_SHP-102").fetchSemanticsNode().boundsInRoot
+    val listBounds = composeTestRule.onNodeWithTag("route_shop_list_scroll").fetchSemanticsNode().boundsInRoot
+    val startY = item1Bounds.center.y - listBounds.top
+    val endY = item2Bounds.bottom - listBounds.top
+
+    // Long press and drag SHP-101 down past SHP-102
+    composeTestRule.onNodeWithTag("route_shop_list_scroll").performTouchInput {
+      val x = center.x
+      down(androidx.compose.ui.geometry.Offset(x, startY))
+      advanceEventTime(700L)
+      moveTo(androidx.compose.ui.geometry.Offset(x, startY + 1f))
+      advanceEventTime(50L)
+      moveTo(androidx.compose.ui.geometry.Offset(x, endY))
+      advanceEventTime(100L)
+      up()
+    }
+    composeTestRule.waitForIdle()
+
+    // No intrusive popup right after dragging — user sees the Save icons instead
+    assertTrue(savedRoutes.isEmpty())
+    assertEquals(0, composeTestRule.onAllNodes(hasTestTag("save_shop_order_dialog")).fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("route_top_save_order_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("drawer_header_save_order_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("inline_save_shop_order_button").assertIsDisplayed()
+
+    // Tapping the Save icon commits immediately
+    composeTestRule.onNodeWithTag("route_top_save_order_button").performClick()
+    composeTestRule.waitForIdle()
+
+    assertTrue(savedRoutes.any { it.id == RoutesCatalog.R01_KANNUR_BANGALORE && it.stopOrderIds == listOf("s2", "s1") })
+  }
+
+  @Test
+  fun routePlanScreen_asksToSaveShopOrderWhenLeavingWithUnsavedChanges() {
+    val routes = listOf(
+      DeliveryRoute(
+        id = RoutesCatalog.R01_KANNUR_BANGALORE,
+        name = "Route 1: Kannur - Bangalore",
+        vehicle = "KL-13-AB-1122",
+        maxCrates = 40,
+        colorIndex = 0,
+        stopOrderIds = listOf("s1", "s2"),
+      ),
+    )
+    val shops = listOf(
+      Shop(
+        id = "s1",
+        shopCode = "SHP-101",
+        name = "Alpha Bakery",
+        ownerName = "Rajan",
+        phone = "9845011223",
+        address = "Kannur",
+        pinCode = "670001",
+        routeId = RoutesCatalog.R01_KANNUR_BANGALORE,
+        latitude = 11.8745,
+        longitude = 75.3704,
+      ),
+      Shop(
+        id = "s2",
+        shopCode = "SHP-102",
+        name = "Beta Mart",
+        ownerName = "Anil",
+        phone = "9845099887",
+        address = "Thalassery",
+        pinCode = "670101",
+        routeId = RoutesCatalog.R01_KANNUR_BANGALORE,
+        latitude = 11.7491,
+        longitude = 75.4890,
+      ),
+    )
+    val savedRoutes = mutableListOf<DeliveryRoute>()
+    var leaveResolvedCount = 0
+    val leaveTriggerState = androidx.compose.runtime.mutableIntStateOf(0)
+
+    composeTestRule.setContent {
+      HomelyTheme {
+        RoutePlanScreen(
+          shops = shops,
+          routes = routes,
+          onSaveRoute = { route, _ -> savedRoutes += route },
+          onUpdateShopRoute = { _, _, _ -> },
+          onBulkAssignShopsToRoute = { _, _, _ -> },
+          externalLeaveTrigger = leaveTriggerState.intValue,
+          onPendingLeaveResolved = { leaveResolvedCount++ },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    val item1Bounds = composeTestRule.onNodeWithTag("shop_list_item_SHP-101").fetchSemanticsNode().boundsInRoot
+    val item2Bounds = composeTestRule.onNodeWithTag("shop_list_item_SHP-102").fetchSemanticsNode().boundsInRoot
+    val listBounds = composeTestRule.onNodeWithTag("route_shop_list_scroll").fetchSemanticsNode().boundsInRoot
+    val startY = item1Bounds.center.y - listBounds.top
+    val endY = item2Bounds.bottom - listBounds.top
+
+    composeTestRule.onNodeWithTag("route_shop_list_scroll").performTouchInput {
+      val x = center.x
+      down(androidx.compose.ui.geometry.Offset(x, startY))
+      advanceEventTime(700L)
+      moveTo(androidx.compose.ui.geometry.Offset(x, startY + 1f))
+      advanceEventTime(50L)
+      moveTo(androidx.compose.ui.geometry.Offset(x, endY))
+      advanceEventTime(100L)
+      up()
+    }
+    composeTestRule.waitForIdle()
+    assertEquals(0, composeTestRule.onAllNodes(hasTestTag("save_shop_order_dialog")).fetchSemanticsNodes().size)
+
+    // Attempt to leave page -> confirmation dialog appears
+    composeTestRule.runOnUiThread { leaveTriggerState.intValue++ }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("save_shop_order_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("confirm_save_shop_order_button").performClick()
+    composeTestRule.waitForIdle()
+
+    assertTrue(savedRoutes.any { it.id == RoutesCatalog.R01_KANNUR_BANGALORE && it.stopOrderIds == listOf("s2", "s1") })
+    assertEquals(1, leaveResolvedCount)
+  }
+
+  @Test
+  fun routePlanScreen_expandsListToHideMapOnClickAndManualSlideUp() {
+    val routes = listOf(
+      DeliveryRoute(
+        id = RoutesCatalog.R01_KANNUR_BANGALORE,
+        name = "Route 1: Kannur - Bangalore",
+        vehicle = "KL-13-AB-1122",
+        maxCrates = 40,
+        colorIndex = 0,
+        stopOrderIds = listOf("s1"),
+      ),
+    )
+    val shops = listOf(
+      Shop(
+        id = "s1",
+        shopCode = "SHP-101",
+        name = "Alpha Bakery",
+        ownerName = "Rajan",
+        phone = "9845011223",
+        address = "Kannur",
+        pinCode = "670001",
+        routeId = RoutesCatalog.R01_KANNUR_BANGALORE,
+        latitude = 11.8745,
+        longitude = 75.3704,
+      ),
+    )
+
+    composeTestRule.setContent {
+      HomelyTheme {
+        RoutePlanScreen(
+          shops = shops,
+          routes = routes,
+          onSaveRoute = { _, _ -> },
+          onUpdateShopRoute = { _, _, _ -> },
+          onBulkAssignShopsToRoute = { _, _, _ -> },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    // Initially split view: map container has > 0 height
+    assertTrue(
+      composeTestRule.onNodeWithTag("route_map_viewport_container").fetchSemanticsNode().boundsInRoot.height > 100f,
+    )
+
+    // Clicking the drawer header expands list to hide the map completely
+    composeTestRule.onNodeWithTag("drawer_header_toggle").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(
+      0f,
+      composeTestRule.onNodeWithTag("route_map_viewport_container").fetchSemanticsNode().boundsInRoot.height,
+      1f,
+    )
+    composeTestRule.onNodeWithTag("drawer_show_map_pill").assertIsDisplayed()
+
+    // Sliding down restores the map
+    composeTestRule.onNodeWithTag("drawer_header_toggle").performTouchInput {
+      val start = center
+      down(start)
+      moveBy(androidx.compose.ui.geometry.Offset(0f, 180f))
+      up()
+    }
+    composeTestRule.waitForIdle()
+    assertTrue(
+      composeTestRule.onNodeWithTag("route_map_viewport_container").fetchSemanticsNode().boundsInRoot.height > 100f,
+    )
+
+    // Sliding up manually hides the map again
+    composeTestRule.onNodeWithTag("drawer_header_toggle").performTouchInput {
+      val start = center
+      down(start)
+      moveBy(androidx.compose.ui.geometry.Offset(0f, -180f))
+      up()
+    }
+    composeTestRule.waitForIdle()
+    assertEquals(
+      0f,
+      composeTestRule.onNodeWithTag("route_map_viewport_container").fetchSemanticsNode().boundsInRoot.height,
+      1f,
+    )
   }
 }

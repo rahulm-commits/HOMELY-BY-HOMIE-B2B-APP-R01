@@ -420,6 +420,36 @@ internal fun computeFitBoundsCamera(
   return MapCameraState(centerLat.coerceIn(-84.0, 84.0), centerLng.coerceIn(-179.0, 179.0), chosenZoom)
 }
 
+internal fun computeCenteredPointCamera(
+  targetLat: Double,
+  targetLng: Double,
+  zoom: Float,
+  widthPx: Float,
+  heightPx: Float,
+  topObstructionPx: Float = 0f,
+  bottomObstructionPx: Float = 0f,
+  worldScale: Float = 1f,
+): MapCameraState {
+  if (widthPx <= 0f || heightPx <= 0f || (topObstructionPx <= 0f && bottomObstructionPx <= 0f)) {
+    return MapCameraState(
+      centerLat = targetLat.coerceIn(-84.0, 84.0),
+      centerLng = targetLng.coerceIn(-179.0, 179.0),
+      zoom = zoom,
+    )
+  }
+  val clearTop = min(topObstructionPx, heightPx * 0.34f)
+  val clearBottom = max(clearTop + 24f, heightPx - min(bottomObstructionPx, heightPx * 0.48f))
+  val targetScreenY = (clearTop + clearBottom) / 2f
+  val deltaPx = targetScreenY - (heightPx / 2f)
+  val targetWorldY = latToWorldY(targetLat, zoom)
+  val centerWorldY = targetWorldY - (deltaPx / max(1f, worldScale))
+  return MapCameraState(
+    centerLat = worldYToLat(centerWorldY, zoom).coerceIn(-84.0, 84.0),
+    centerLng = targetLng.coerceIn(-179.0, 179.0),
+    zoom = zoom,
+  )
+}
+
 private object OsmTileRepository {
   private val httpClient: OkHttpClient by lazy {
     OkHttpClient.Builder()
@@ -573,6 +603,8 @@ fun RealOsmMapView(
   showBuiltInZoomControls: Boolean = true,
   fitBoundsIncludesUser: Boolean = false,
   focusShopTrigger: Int = 0,
+  focusTopObstructionDp: Float = 0f,
+  focusBottomObstructionDp: Float = 0f,
   editingTargetRouteId: String? = null,
   onPinSelected: (String) -> Unit = {},
   onMapSurfaceTapped: () -> Unit = {},
@@ -695,7 +727,26 @@ fun RealOsmMapView(
     }
 
     if (!hasFramedWithSize || routeChanged || focusChanged || pinsJustLoaded) {
-      camera = if (validNavPins != null) {
+      val focusedShop = if (!hasFramedWithSize && focusShopTrigger > 0 && selectedShopId != null) {
+        (validNavPins?.firstOrNull { it.shop.id == selectedShopId }?.shop
+          ?: preparedPins.firstOrNull { it.shop.id == selectedShopId }?.shop)
+          ?.takeIf { it.latitude != 0.0 || it.longitude != 0.0 }
+      } else {
+        null
+      }
+      camera = if (focusedShop != null) {
+        userHasPanned = true
+        computeCenteredPointCamera(
+          targetLat = focusedShop.latitude,
+          targetLng = focusedShop.longitude,
+          zoom = camera.zoom,
+          widthPx = canvasSize.width.toFloat(),
+          heightPx = canvasSize.height.toFloat(),
+          topObstructionPx = with(density) { focusTopObstructionDp.dp.toPx() },
+          bottomObstructionPx = with(density) { focusBottomObstructionDp.dp.toPx() },
+          worldScale = worldScale,
+        )
+      } else if (validNavPins != null) {
         val navPts = buildList {
           if (fitBoundsIncludesUser && userLatitude != null && userLongitude != null &&
             (userLatitude != 0.0 || userLongitude != 0.0)
@@ -800,17 +851,24 @@ fun RealOsmMapView(
     }
   }
 
-  LaunchedEffect(focusShopTrigger, selectedShopId) {
-    if (focusShopTrigger > 0 && selectedShopId != null) {
+  val hasSizedCanvas = canvasSize.width > 0 && canvasSize.height > 0
+  LaunchedEffect(focusShopTrigger, selectedShopId, hasSizedCanvas) {
+    if (focusShopTrigger > 0 && selectedShopId != null && hasSizedCanvas) {
       val navShop = validNavPins?.firstOrNull { it.shop.id == selectedShopId }?.shop
       val regularShop = preparedPins.firstOrNull { it.shop.id == selectedShopId }?.shop
       val targetShop = navShop ?: regularShop
       if (targetShop != null && (targetShop.latitude != 0.0 || targetShop.longitude != 0.0)) {
         userHasPanned = true
-        camera = MapCameraState(
-          centerLat = targetShop.latitude,
-          centerLng = targetShop.longitude,
-          zoom = max(camera.zoom, 14.5f),
+        hasFramedWithSize = true
+        camera = computeCenteredPointCamera(
+          targetLat = targetShop.latitude,
+          targetLng = targetShop.longitude,
+          zoom = camera.zoom,
+          widthPx = canvasSize.width.toFloat(),
+          heightPx = canvasSize.height.toFloat(),
+          topObstructionPx = with(density) { focusTopObstructionDp.dp.toPx() },
+          bottomObstructionPx = with(density) { focusBottomObstructionDp.dp.toPx() },
+          worldScale = worldScale,
         )
       }
     }
@@ -1699,29 +1757,40 @@ private fun DrawScope.drawShopPinBadge(
 ) {
   val pin = item.pin
   val r = when {
-    isSelected -> 15.dp.toPx()
-    pin.isEditTargetSelected -> 14.dp.toPx()
-    pin.isDimmedForEdit -> 10.5.dp.toPx()
+    isSelected -> 16.dp.toPx()
+    pin.isEditTargetSelected -> 14.5.dp.toPx()
+    pin.isDimmedForEdit -> 10.dp.toPx()
     else -> 12.5.dp.toPx()
   }
   val d = r * 2f
 
-  if (pin.isEditTargetSelected) {
+  if (isSelected) {
+    drawCircle(
+      color = SaffronPrimary.copy(alpha = 0.34f),
+      radius = r + 7.5.dp.toPx(),
+      center = center,
+    )
+    drawCircle(
+      color = Color.White.copy(alpha = 0.9f),
+      radius = r + 2.5.dp.toPx(),
+      center = center,
+    )
+  } else if (pin.isEditTargetSelected) {
     val haloColor = pin.colorSpec?.primary ?: SaffronPrimary
     drawCircle(
-      color = haloColor.copy(alpha = 0.28f),
-      radius = r + 5.dp.toPx(),
+      color = haloColor.copy(alpha = 0.32f),
+      radius = r + 6.dp.toPx(),
       center = center,
     )
   }
 
   drawCircle(
-    color = Color.Black.copy(alpha = if (pin.isDimmedForEdit) 0.14f else 0.22f),
+    color = Color.Black.copy(alpha = if (pin.isDimmedForEdit) 0.12f else 0.22f),
     radius = r,
     center = center + Offset(0f, 2.dp.toPx()),
   )
 
-  val pinAlpha = if (pin.isDimmedForEdit) 0.65f else 1f
+  val pinAlpha = if (pin.isDimmedForEdit) 0.48f else 1f
   val spec = pin.colorSpec
   val pri = if (pin.isUnallocated) Color.White.copy(alpha = pinAlpha) else (spec?.primary ?: Color(0xFF1F4E43)).copy(alpha = pinAlpha)
   val sec = spec?.secondary?.copy(alpha = pinAlpha)
@@ -1795,15 +1864,25 @@ private fun DrawScope.drawShopPinBadge(
     val pillW = measuredLabel.size.width + padH * 2f
     val pillH = measuredLabel.size.height + padV * 2f
     val pillLeft = (center.x - pillW / 2f).coerceIn(6f, max(6f, size.width - pillW - 6f))
-    val pillTop = center.y - r - pillH - 4.dp.toPx()
+    val preferredTop = center.y - r - pillH - 4.dp.toPx()
+    val pillTop = if (isSelected && preferredTop < 2f) {
+      center.y + r + 4.dp.toPx()
+    } else {
+      preferredTop
+    }
 
-    if (pillTop >= 2f) {
+    if (pillTop >= 2f && pillTop + pillH <= size.height - 2f) {
       val corner = CornerRadius(6.dp.toPx(), 6.dp.toPx())
       val highlightLabel = isSelected || pin.isEditTargetSelected
       val pillFill = when {
         isSelected -> SaffronPrimary
         pin.isEditTargetSelected -> (pin.colorSpec?.primary ?: SaffronPrimary)
-        else -> Color.White.copy(alpha = if (pin.isDimmedForEdit) 0.86f else 0.94f)
+        else -> Color.White.copy(alpha = if (pin.isDimmedForEdit) 0.78f else 0.94f)
+      }
+      val labelTextColor = when {
+        isSelected -> Color.White
+        pin.isEditTargetSelected -> (pin.colorSpec?.contrastInk ?: Color.White)
+        else -> DeepSlateInk
       }
       drawRoundRect(
         color = pillFill,
@@ -1820,7 +1899,7 @@ private fun DrawScope.drawShopPinBadge(
       )
       drawText(
         textLayoutResult = measuredLabel,
-        color = if (highlightLabel) (pin.colorSpec?.contrastInk ?: Color.White) else DeepSlateInk,
+        color = labelTextColor,
         topLeft = Offset(pillLeft + padH, pillTop + padV),
       )
     }

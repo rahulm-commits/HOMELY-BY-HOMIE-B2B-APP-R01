@@ -252,11 +252,7 @@ object OsrmRoutingClient {
         activeDist = legMeters
         val bearing = computeBearingDegrees(lat1, lng1, lat2, lng2)
         val cardinal = bearingToCardinal(bearing)
-        val firstAction = if (hasUserOrigin) {
-          "Head $cardinal toward $primaryStopName"
-        } else {
-          "Route leg 1: Head $cardinal"
-        }
+        val firstAction = "Head $cardinal toward $primaryStopName"
         steps += TurnStep(
           instruction = firstAction,
           streetName = primaryStopName,

@@ -852,7 +852,7 @@ fun TransportMapCard(
           )
           Text(
             text = legSummaryPill,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -946,10 +946,10 @@ fun TransportMapCard(
             }
           }
 
-          Column(modifier = Modifier.weight(1f)) {
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
               text = instructionTitle,
-              style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+              style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 18.sp),
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onSurface,
               maxLines = 1,
@@ -957,7 +957,7 @@ fun TransportMapCard(
             )
             Text(
               text = instructionSub,
-              style = MaterialTheme.typography.labelSmall,
+              style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,

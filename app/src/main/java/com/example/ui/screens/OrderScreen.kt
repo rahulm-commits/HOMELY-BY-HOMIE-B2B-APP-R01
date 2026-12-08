@@ -57,7 +57,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -115,7 +114,6 @@ fun OrderScreen(
   onMarkInquiryStatus: (shopId: String, newStatus: String, feedback: String) -> Unit,
   onEditOrderClick: (OrderRecord) -> Unit = {},
   onDeleteOrderClick: (OrderRecord) -> Unit = {},
-  onCancelOrderClick: (OrderRecord) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -161,7 +159,6 @@ fun OrderScreen(
   }
 
   var orderPendingDelete by remember { mutableStateOf<OrderRecord?>(null) }
-  var orderPendingCancel by remember { mutableStateOf<OrderRecord?>(null) }
   val totalRemainingOnAll = remember(activeShops) {
     activeShops.count { it.inquiryStatus == InquiryStatus.PENDING_INQUIRY }
   }
@@ -305,7 +302,6 @@ fun OrderScreen(
           orders = filteredOrders,
           onEditOrder = onEditOrderClick,
           onRequestDeleteOrder = { orderPendingDelete = it },
-          onRequestCancelOrder = { orderPendingCancel = it },
         )
       }
       OrderSectionTab.UNATTENDED -> {
@@ -348,7 +344,7 @@ fun OrderScreen(
       },
       text = {
         Text(
-          text = "Delete ${targetOrder.orderCode} for ${targetOrder.shopName}? This will remove the order from your confirmed list and synced servers.",
+          text = "Delete ${targetOrder.orderCode} for ${targetOrder.shopName}? This will remove the order from your confirmed list, restore stock for active orders, and update synced servers.",
         )
       },
       confirmButton = {
@@ -371,45 +367,6 @@ fun OrderScreen(
           modifier = Modifier.testTag("cancel_delete_order_button"),
         ) {
           Text("Cancel")
-        }
-      },
-    )
-  }
-
-  orderPendingCancel?.let { targetOrder ->
-    AlertDialog(
-      onDismissRequest = { orderPendingCancel = null },
-      title = {
-        Text(
-          text = "Cancel Order?",
-          fontWeight = FontWeight.Bold,
-        )
-      },
-      text = {
-        Text(
-          text = "Cancel ${targetOrder.orderCode} for ${targetOrder.shopName}? Ordered quantities will be added back to stock.",
-        )
-      },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            onCancelOrderClick(targetOrder)
-            orderPendingCancel = null
-          },
-          colors = ButtonDefaults.textButtonColors(
-            contentColor = MaterialTheme.colorScheme.error,
-          ),
-          modifier = Modifier.testTag("confirm_cancel_order_button"),
-        ) {
-          Text("Cancel Order", fontWeight = FontWeight.Bold)
-        }
-      },
-      dismissButton = {
-        TextButton(
-          onClick = { orderPendingCancel = null },
-          modifier = Modifier.testTag("dismiss_cancel_order_button"),
-        ) {
-          Text("Keep Order")
         }
       },
     )
@@ -927,7 +884,6 @@ private fun LazyListScope.confirmedOrdersListItems(
   orders: List<OrderRecord>,
   onEditOrder: (OrderRecord) -> Unit,
   onRequestDeleteOrder: (OrderRecord) -> Unit,
-  onRequestCancelOrder: (OrderRecord) -> Unit,
 ) {
   if (orders.isEmpty()) {
     item {
@@ -1007,7 +963,10 @@ private fun LazyListScope.confirmedOrdersListItems(
                 )
               }
 
-              Row(verticalAlignment = Alignment.CenterVertically) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
                 if (canEditOrder) {
                   IconButton(
                     onClick = { onEditOrder(order) },
@@ -1158,36 +1117,6 @@ private fun LazyListScope.confirmedOrdersListItems(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
               )
-            }
-            if (canEditOrder) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-              ) {
-                OutlinedButton(
-                  onClick = { onRequestCancelOrder(order) },
-                  shape = RoundedCornerShape(10.dp),
-                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
-                  colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error,
-                  ),
-                  modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("cancel_order_${order.orderCode}"),
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.Cancel,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                  )
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text(
-                    text = "Cancel Order",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                  )
-                }
-              }
             }
           }
         }

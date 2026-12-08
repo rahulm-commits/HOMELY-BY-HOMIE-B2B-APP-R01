@@ -346,7 +346,10 @@ fun AuthScreen(
               errorMessage = msg
             },
             scope = scope,
-            onAuthCancelled = { isLoading = false },
+            onAuthCancelled = {
+              isLoading = false
+              errorMessage = "Google Sign-In was cancelled or dismissed. Ensure a Google account is signed in on this device/emulator and tap Sign in with Google again, or use Skip Login (Test Mode) + Laptop Server."
+            },
           )
         },
         enabled = !isLoading,

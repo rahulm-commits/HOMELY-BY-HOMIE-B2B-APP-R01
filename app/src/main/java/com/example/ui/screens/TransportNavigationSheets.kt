@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.model.DeliveryRoute
 import com.example.data.model.Shop
 import com.example.data.model.ShopStatus
@@ -759,204 +760,215 @@ fun FullscreenNavigationOverlay(
       modifier = Modifier.fillMaxSize(),
     )
 
-    // Top Turn-by-Turn Navigation Header
-    Surface(
-      color = MaterialTheme.colorScheme.secondaryContainer,
-      shape = RoundedCornerShape(16.dp),
-      shadowElevation = 6.dp,
+    // Top Turn-by-Turn Navigation Header + Non-Overlapping Map Controls
+    Column(
       modifier = Modifier
         .align(Alignment.TopCenter)
         .fillMaxWidth()
-        .padding(12.dp)
-        .testTag("nav_direction_header"),
+        .padding(horizontal = 10.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Column(
+      Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.24f)),
+        shadowElevation = 4.dp,
         modifier = Modifier
           .fillMaxWidth()
-          .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+          .testTag("nav_direction_header"),
       ) {
-        if (focusedStop != null && isFocusedActive) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Surface(
-              color = when {
-                focusedStop.isReadyToCompleteDelivery -> MaterialTheme.semanticColors.success
-                else -> MaterialTheme.colorScheme.primary
-              },
-              shape = RoundedCornerShape(999.dp),
-            ) {
-              Text(
-                text = when {
-                  focusedStop.isReadyToCompleteDelivery -> "ARRIVED • STOP #${focusedStop.stopNumber} READY TO COMPLETE"
-                  isRedirectingToNextStop -> "REDIRECTING TO STOP #${focusedStop.stopNumber} • ${focusedStop.shortShopName.uppercase()}"
-                  else -> "DIRECTIONS TO STOP #${focusedStop.stopNumber} • ${focusedStop.shortShopName.uppercase()}"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-              )
-            }
-            if (activeSteps.size > 1) {
-              Text(
-                text = if (showInlineSteps) "Hide Steps" else "Steps (${activeSteps.size})",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                  .clip(RoundedCornerShape(6.dp))
-                  .clickable { showInlineSteps = !showInlineSteps }
-                  .padding(horizontal = 6.dp, vertical = 2.dp)
-                  .testTag("nav_toggle_steps_button"),
-              )
-            }
-          }
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+          verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-          Surface(
-            color = MaterialTheme.colorScheme.primary,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.size(42.dp),
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(
-                imageVector = maneuverIconFor(if (isFocusedActive) firstStep else null),
-                contentDescription = "Next turn",
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(24.dp),
-              )
-            }
-          }
-          Column(modifier = Modifier.weight(1f)) {
-            val headerTitle = when {
-              focusedStop == null -> "All Deliveries Completed"
-              isFocusedActive && firstStep != null && firstStep.instruction.isNotBlank() -> firstStep.instruction
-              else -> "Stop ${focusedStop.stopNumber} of ${planState.totalStops}: ${focusedStop.shop.name}"
-            }
-            val subText = when {
-              focusedStop == null -> "Return to hub"
-              isFocusedActive && routeGeometry != null && routeGeometry.activeLegDistanceMeters > 0 ->
-                "Stop ${focusedStop.stopNumber}/${planState.totalStops} (${focusedStop.shortShopName}) • ${formatEtaSummary(routeGeometry.activeLegDistanceMeters, routeGeometry.activeLegDurationSeconds)}"
-              focusedStop.distanceFromUserMeters != null ->
-                "Stop ${focusedStop.stopNumber}/${planState.totalStops} • ${formatDistanceShort(focusedStop.distanceFromUserMeters)} • ${focusedStop.shop.address}"
-              else ->
-                "Stop ${focusedStop.stopNumber}/${planState.totalStops} • ${focusedStop.shop.address}"
-            }
-            Text(
-              text = headerTitle,
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSecondaryContainer,
-              maxLines = 2,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-              text = subText,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.secondary,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-          Box(
-            modifier = Modifier
-              .minimumInteractiveComponentSize()
-              .size(40.dp)
-              .clip(CircleShape)
-              .background(MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.14f))
-              .clickable(onClick = onExitFullscreen)
-              .testTag("transport_exit_fullscreen_button"),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.FullscreenExit,
-              contentDescription = "Exit fullscreen navigation",
-              tint = MaterialTheme.colorScheme.onSecondaryContainer,
-              modifier = Modifier.size(20.dp),
-            )
-          }
-        }
-
-        if (showInlineSteps && isFocusedActive && activeSteps.isNotEmpty()) {
-          HorizontalDivider(color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.14f))
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            activeSteps.take(4).forEachIndexed { idx, step ->
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+          if (focusedStop != null && isFocusedActive) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Surface(
+                color = when {
+                  focusedStop.isReadyToCompleteDelivery -> MaterialTheme.semanticColors.success
+                  else -> MaterialTheme.colorScheme.primary
+                },
+                shape = RoundedCornerShape(6.dp),
               ) {
-                Icon(
-                  imageVector = maneuverIconFor(step),
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(15.dp),
-                )
                 Text(
-                  text = "${idx + 1}. ${step.instruction}" +
-                    if (step.distanceMeters > 0) " (${formatDistanceShort(step.distanceMeters)})" else "",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  text = when {
+                    focusedStop.isReadyToCompleteDelivery -> "Arrived • Stop #${focusedStop.stopNumber} Ready"
+                    isRedirectingToNextStop -> "REDIRECTING TO STOP #${focusedStop.stopNumber} • ${focusedStop.shortShopName.uppercase()}"
+                    else -> "Stop #${focusedStop.stopNumber} of ${planState.totalStops} • ${focusedStop.shortShopName}"
+                  },
+                  style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                  fontWeight = FontWeight.SemiBold,
+                  color = Color.White,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                 )
+              }
+              if (activeSteps.size > 1) {
+                Text(
+                  text = if (showInlineSteps) "Hide Steps" else "Steps (${activeSteps.size})",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { showInlineSteps = !showInlineSteps }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .testTag("nav_toggle_steps_button"),
+                )
+              }
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Surface(
+              color = MaterialTheme.colorScheme.primary,
+              shape = RoundedCornerShape(9.dp),
+              modifier = Modifier.size(36.dp),
+            ) {
+              Box(contentAlignment = Alignment.Center) {
+                Icon(
+                  imageVector = maneuverIconFor(if (isFocusedActive) firstStep else null),
+                  contentDescription = "Next turn",
+                  tint = MaterialTheme.colorScheme.onPrimary,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+            }
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+              val headerTitle = when {
+                focusedStop == null -> "All Deliveries Completed"
+                isFocusedActive && firstStep != null && firstStep.instruction.isNotBlank() -> firstStep.instruction
+                else -> "Stop ${focusedStop.stopNumber} of ${planState.totalStops}: ${focusedStop.shop.name}"
+              }
+              val subText = when {
+                focusedStop == null -> "Return to hub"
+                isFocusedActive && routeGeometry != null && routeGeometry.activeLegDistanceMeters > 0 -> {
+                  val eta = formatEtaSummary(routeGeometry.activeLegDistanceMeters, routeGeometry.activeLegDurationSeconds)
+                  val address = focusedStop.shop.address.trim()
+                  if (address.isNotBlank()) "$eta • $address" else eta
+                }
+                focusedStop.distanceFromUserMeters != null ->
+                  "${formatDistanceShort(focusedStop.distanceFromUserMeters)} • ${focusedStop.shop.address}"
+                else ->
+                  "Stop ${focusedStop.stopNumber} of ${planState.totalStops} • ${focusedStop.shop.address}"
+              }
+              Text(
+                text = headerTitle,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 19.sp),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = subText,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.80f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            Box(
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.14f))
+                .clickable(onClick = onExitFullscreen)
+                .testTag("transport_exit_fullscreen_button"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.FullscreenExit,
+                contentDescription = "Exit fullscreen navigation",
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+
+          if (showInlineSteps && isFocusedActive && activeSteps.isNotEmpty()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.14f))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              activeSteps.take(4).forEachIndexed { idx, step ->
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Icon(
+                    imageVector = maneuverIconFor(step),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp),
+                  )
+                  Text(
+                    text = "${idx + 1}. ${step.instruction}" +
+                      if (step.distanceMeters > 0) " (${formatDistanceShort(step.distanceMeters)})" else "",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
               }
             }
           }
         }
       }
-    }
 
-    // Map Recenter / Fit Bounds Controls on Top-Right below header
-    Row(
-      modifier = Modifier
-        .align(Alignment.TopEnd)
-        .padding(top = 82.dp, end = 12.dp),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        shape = RoundedCornerShape(10.dp),
-        shadowElevation = 3.dp,
-        modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .size(40.dp)
-          .clip(RoundedCornerShape(10.dp))
-          .clickable(onClick = onFitRouteClick)
-          .testTag("fullscreen_fit_route_button"),
+      // Map Recenter / Fit Bounds Controls cleanly positioned below the header
+      Row(
+        modifier = Modifier.align(Alignment.End),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Box(contentAlignment = Alignment.Center) {
-          Icon(Icons.Rounded.FitScreen, contentDescription = "Fit all numbered stops on map", tint = MaterialTheme.colorScheme.primary)
+        Surface(
+          color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+          shape = RoundedCornerShape(10.dp),
+          shadowElevation = 3.dp,
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onFitRouteClick)
+            .testTag("fullscreen_fit_route_button"),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.FitScreen, contentDescription = "Fit all numbered stops on map", tint = MaterialTheme.colorScheme.primary)
+          }
         }
-      }
 
-      Surface(
-        color = if (followUserLocation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        shape = RoundedCornerShape(10.dp),
-        shadowElevation = 3.dp,
-        modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .size(40.dp)
-          .clip(RoundedCornerShape(10.dp))
-          .clickable(onClick = onRecenterClick)
-          .testTag("fullscreen_recenter_gps_button"),
-      ) {
-        Box(contentAlignment = Alignment.Center) {
-          Icon(
-            imageVector = Icons.Rounded.MyLocation,
-            contentDescription = "Follow my location",
-            tint = if (followUserLocation) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-          )
+        Surface(
+          color = if (followUserLocation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+          shape = RoundedCornerShape(10.dp),
+          shadowElevation = 3.dp,
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onRecenterClick)
+            .testTag("fullscreen_recenter_gps_button"),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Rounded.MyLocation,
+              contentDescription = "Follow my location",
+              tint = if (followUserLocation) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+            )
+          }
         }
       }
     }

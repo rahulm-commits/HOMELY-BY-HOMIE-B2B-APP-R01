@@ -14,28 +14,38 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,16 +73,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.example.data.local.PendingOrderEntity
 import com.example.data.local.PendingPaymentEntity
 import com.example.data.local.PendingProductEntity
@@ -151,9 +165,16 @@ fun SyncServerScreen(
   onDeletePendingSupplierBill: (localId: String) -> Unit = {},
   onDeletePendingSupplier: (localId: String) -> Unit = {},
   onDeletePendingRoute: (routeId: String) -> Unit = {},
+  onLoadBackupJson: suspend () -> String = { "{}" },
+  onExportBackupFile: (String) -> Unit = {},
+  onOpenDataManagementCentre: () -> Unit = {},
   onBack: () -> Unit,
 ) {
   BackHandler(onBack = onBack)
+
+  val scope = rememberCoroutineScope()
+  @Suppress("DEPRECATION")
+  val clipboardManager = LocalClipboardManager.current
 
   var globalEnabled by remember { mutableStateOf(settings.globalSyncEnabled) }
   var laptopEnabled by remember { mutableStateOf(settings.laptopServerEnabled) }
@@ -161,6 +182,11 @@ fun SyncServerScreen(
   var laptopToken by remember { mutableStateOf(settings.laptopApiToken) }
   var autoDeleteSynced by remember { mutableStateOf(settings.autoDeleteSyncedFromPhone) }
   var showLaptopGuide by remember { mutableStateOf(false) }
+  var showBackupGuide by remember { mutableStateOf(false) }
+  var showBackupDialog by remember { mutableStateOf(false) }
+  var backupJsonPreview by remember { mutableStateOf<String?>(null) }
+  var backupStatusMsg by remember { mutableStateOf<String?>(null) }
+  var isLoadingBackup by remember { mutableStateOf(false) }
   var confirmForceDeleteShop by remember { mutableStateOf<PendingShopEntity?>(null) }
 
   LaunchedEffect(
@@ -504,6 +530,269 @@ fun SyncServerScreen(
                   Text("Sign in with Google to Sync Cloud")
                 }
               }
+            }
+          }
+        }
+      }
+
+      // 3b. View, Copy & Safe Backup Card
+      item {
+        Card(
+          shape = RoundedCornerShape(18.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+          elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(36.dp)
+                  .clip(CircleShape)
+                  .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Storage,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(19.dp),
+                )
+              }
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "View, Copy & Safe Backup",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = "Inspect or export a read-only JSON snapshot before editing server records",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              OutlinedButton(
+                onClick = {
+                  if (!isLoadingBackup) {
+                    scope.launch {
+                      isLoadingBackup = true
+                      val json = runCatching { onLoadBackupJson() }.getOrElse { "{\"error\":\"Failed to load snapshot\"}" }
+                      backupJsonPreview = json
+                      showBackupDialog = true
+                      isLoadingBackup = false
+                    }
+                  }
+                },
+                enabled = !isLoadingBackup,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 48.dp)
+                  .testTag("view_server_data_button"),
+              ) {
+                Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("View Data", style = MaterialTheme.typography.labelMedium)
+              }
+
+              OutlinedButton(
+                onClick = {
+                  if (!isLoadingBackup) {
+                    scope.launch {
+                      isLoadingBackup = true
+                      val json = runCatching { onLoadBackupJson() }.getOrElse { "{}" }
+                      backupJsonPreview = json
+                      clipboardManager.setText(AnnotatedString(json))
+                      backupStatusMsg = "Copied full JSON backup (${json.length} chars) to clipboard"
+                      isLoadingBackup = false
+                    }
+                  }
+                },
+                enabled = !isLoadingBackup,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 48.dp)
+                  .testTag("copy_backup_button"),
+              ) {
+                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("Copy JSON", style = MaterialTheme.typography.labelMedium)
+              }
+            }
+
+            Button(
+              onClick = {
+                if (!isLoadingBackup) {
+                  scope.launch {
+                    isLoadingBackup = true
+                    val json = runCatching { onLoadBackupJson() }.getOrElse { "{}" }
+                    backupJsonPreview = json
+                    onExportBackupFile(json)
+                    backupStatusMsg = "Prepared backup .json file for sharing or saving"
+                    isLoadingBackup = false
+                  }
+                }
+              },
+              enabled = !isLoadingBackup,
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("export_backup_button"),
+            ) {
+              if (isLoadingBackup) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(16.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.onPrimary,
+                )
+              } else {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(17.dp))
+              }
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Export .JSON Backup File", style = MaterialTheme.typography.labelMedium)
+            }
+
+            backupStatusMsg?.let { status ->
+              Surface(
+                color = MaterialTheme.semanticColors.successContainer,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text = status,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.semanticColors.success,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+              }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { showBackupGuide = !showBackupGuide }
+                .padding(vertical = 4.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "How to Safely View, Copy & Edit Server Data",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+              )
+              Icon(
+                imageVector = if (showBackupGuide) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = "Toggle safe data guide",
+                tint = MaterialTheme.colorScheme.primary,
+              )
+            }
+
+            if (showBackupGuide) {
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(
+                  modifier = Modifier.padding(12.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Text(
+                    text = "1. Safe Copy First: Tap Export .JSON Backup File (or Copy JSON) above before editing records in bulk.",
+                    style = MaterialTheme.typography.bodySmall,
+                  )
+                  Text(
+                    text = "2. Laptop Local Server: Open http://localhost:8787 on your laptop to view every table, edit shops, save timestamped copies into backups/, or download CSV/JSON.",
+                    style = MaterialTheme.typography.bodySmall,
+                  )
+                  Text(
+                    text = "3. Global Cloud (Firebase Console): Open Firestore Database > users > your Google UID to browse or edit individual cloud fields safely without altering schema keys.",
+                    style = MaterialTheme.typography.bodySmall,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 2c. Independent Administrator Data Management Centre Card
+      item {
+        Card(
+          shape = RoundedCornerShape(18.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+          elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(36.dp)
+                  .clip(CircleShape)
+                  .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.AdminPanelSettings,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "Data Management Centre (Admin)",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = "Read-only viewer, scheduled backups, laptop storage, manual diff sync & verified restore",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            Button(
+              onClick = onOpenDataManagementCentre,
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("open_dmc_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.AdminPanelSettings,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("Open Data Management Centre")
             }
           }
         }
@@ -942,7 +1231,10 @@ fun SyncServerScreen(
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.Bold,
                 )
-                TargetSyncChip(label = "Global Cloud", synced = product.globalSynced, active = requireGlobal)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  TargetSyncChip("Cloud", product.globalSynced, requireGlobal)
+                  TargetSyncChip("Laptop", !product.lastError.contains("Laptop:"), requireLaptop)
+                }
                 if (product.lastError.isNotBlank() && !fullySynced) {
                   Text(
                     text = product.lastError,
@@ -984,7 +1276,10 @@ fun SyncServerScreen(
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.Bold,
                 )
-                TargetSyncChip(label = "Global Cloud", synced = payment.globalSynced, active = requireGlobal)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  TargetSyncChip("Cloud", payment.globalSynced, requireGlobal)
+                  TargetSyncChip("Laptop", !payment.lastError.contains("Laptop:"), requireLaptop)
+                }
                 if (payment.lastError.isNotBlank() && !fullySynced) {
                   Text(
                     text = payment.lastError,
@@ -1026,7 +1321,10 @@ fun SyncServerScreen(
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.Bold,
                 )
-                TargetSyncChip(label = "Global Cloud", synced = bill.globalSynced, active = requireGlobal)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  TargetSyncChip("Cloud", bill.globalSynced, requireGlobal)
+                  TargetSyncChip("Laptop", !bill.lastError.contains("Laptop:"), requireLaptop)
+                }
                 if (bill.lastError.isNotBlank() && !fullySynced) {
                   Text(
                     text = bill.lastError,
@@ -1068,7 +1366,10 @@ fun SyncServerScreen(
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.Bold,
                 )
-                TargetSyncChip(label = "Global Cloud", synced = supplier.globalSynced, active = requireGlobal)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  TargetSyncChip("Cloud", supplier.globalSynced, requireGlobal)
+                  TargetSyncChip("Laptop", !supplier.lastError.contains("Laptop:"), requireLaptop)
+                }
                 if (supplier.lastError.isNotBlank() && !fullySynced) {
                   Text(
                     text = supplier.lastError,
@@ -1146,6 +1447,77 @@ fun SyncServerScreen(
         }
       }
     }
+  }
+
+  if (showBackupDialog && backupJsonPreview != null) {
+    val jsonText = backupJsonPreview.orEmpty()
+    AlertDialog(
+      onDismissRequest = { showBackupDialog = false },
+      modifier = Modifier.testTag("backup_preview_dialog"),
+      title = {
+        Text(
+          text = "Read-Only Data Snapshot",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "Read-only preview of all active records & queues. Copy or export this snapshot before manual edits.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 140.dp, max = 340.dp),
+          ) {
+            SelectionContainer {
+              Text(
+                text = jsonText.take(24000),
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier
+                  .padding(10.dp)
+                  .verticalScroll(rememberScrollState())
+                  .horizontalScroll(rememberScrollState()),
+              )
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            clipboardManager.setText(AnnotatedString(jsonText))
+            backupStatusMsg = "Copied full JSON backup (${jsonText.length} chars) to clipboard"
+            showBackupDialog = false
+          },
+        ) {
+          Text("Copy JSON")
+        }
+      },
+      dismissButton = {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          TextButton(
+            onClick = {
+              onExportBackupFile(jsonText)
+              backupStatusMsg = "Prepared backup .json file for sharing or saving"
+              showBackupDialog = false
+            },
+          ) {
+            Text("Export File")
+          }
+          TextButton(onClick = { showBackupDialog = false }) {
+            Text("Close")
+          }
+        }
+      },
+    )
   }
 
   confirmForceDeleteShop?.let { item ->

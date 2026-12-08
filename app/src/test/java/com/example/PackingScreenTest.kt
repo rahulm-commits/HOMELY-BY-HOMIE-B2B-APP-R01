@@ -8,11 +8,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import com.example.data.model.DeliveryRoute
@@ -22,14 +26,24 @@ import com.example.data.model.RoutesCatalog
 import com.example.data.model.Shop
 import com.example.data.model.StockItem
 import com.example.ui.screens.PackingScreen
+import com.example.ui.screens.buildDriverManifestPrintHtml
 import com.example.ui.screens.buildPackingExcelBytes
 import com.example.ui.screens.buildPackingSnapshot
+import com.example.ui.screens.buildPackingWordBytes
+import com.example.ui.screens.buildShopPackageLabelsPrintHtml
 import com.example.ui.screens.parseOrderLineItems
 import com.example.ui.theme.HomelyTheme
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.LuminanceSource
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
 import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
+import javax.imageio.ImageIO
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -78,6 +92,8 @@ class PackingScreenTest {
       phone = "9845011111",
       address = "MG Road, Kannur",
       pinCode = "670001",
+      latitude = 11.8745,
+      longitude = 75.3704,
       routeId = RoutesCatalog.R01_KANNUR_BANGALORE,
     ),
     Shop(
@@ -214,12 +230,37 @@ class PackingScreenTest {
     composeTestRule.waitForIdle()
     val list = composeTestRule.onNodeWithTag("packing_lazy_list")
     composeTestRule.onNodeWithTag("packing_route_filter").assertIsDisplayed()
+    // Pending filter is selected by default on load
+    composeTestRule.onNodeWithTag("packing_filter_pending").assertIsSelected()
+    composeTestRule.onNodeWithTag("packing_filter_all").assertIsNotSelected()
     composeTestRule.onNodeWithTag("packing_operational_banner").assertIsDisplayed()
 
-    // Overall count of different packets card
+    // Vehicle Details ("Combined Dispatch Fleet") starts COLLAPSED showing only title + total
+    composeTestRule.onNodeWithText("Combined Dispatch Fleet").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Total: 405 pk • 0/3").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("packing_operational_banner_details", useUnmergedTree = true).assertDoesNotExist()
+
+    // Clicking Combined Dispatch Fleet expands driver and payload details
+    composeTestRule.onNodeWithTag("packing_operational_banner").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("packing_operational_banner_details", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("Driver: All Route Drivers", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("Payload Weight:", substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+    // Overall Packet Count card starts COLLAPSED showing header + Total badge only
     list.performScrollToNode(hasTestTag("packing_overall_counts_card"))
     composeTestRule.onNodeWithTag("packing_overall_counts_card").assertIsDisplayed()
     composeTestRule.onNodeWithText("Overall Packet Count").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Total: 405 pk").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("packing_overall_counts_list", useUnmergedTree = true).assertDoesNotExist()
+
+    // Clicking Overall Packet Count expands itemized breakdown
+    composeTestRule.onNodeWithTag("packing_overall_counts_card").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onAllNodesWithText("Banana Chips", useUnmergedTree = true)[0].assertIsDisplayed()
+    composeTestRule.onNodeWithTag("packing_overall_counts_list", useUnmergedTree = true).performScrollTo()
+    composeTestRule.onNodeWithTag("packing_overall_counts_list", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("Jaggery Banana", useUnmergedTree = true).assertIsDisplayed()
 
     // Shop-by-shop order details below overall counts
     list.performScrollToNode(hasTestTag("packing_shop_card_ord_r1"))
@@ -231,19 +272,34 @@ class PackingScreenTest {
     composeTestRule.onNodeWithText("Malabar Supermart").assertIsDisplayed()
 
     // Toggle packed in sequence (ord_r1 then ord_r2) and filter by Packed
-    list.performScrollToNode(hasTestTag("packing_toggle_packed_ord_r1"))
-    composeTestRule.onNodeWithTag("packing_toggle_packed_ord_r1").performClick()
+    list.performScrollToNode(hasTestTag("packing_complete_button_ord_r1"))
+    composeTestRule.onNodeWithTag("packing_complete_button_ord_r1").performClick()
     composeTestRule.waitForIdle()
-    list.performScrollToNode(hasTestTag("packing_toggle_packed_ord_r2"))
-    composeTestRule.onNodeWithTag("packing_toggle_packed_ord_r2").performClick()
+    list.performScrollToNode(hasTestTag("packing_complete_button_ord_r2"))
+    composeTestRule.onNodeWithTag("packing_complete_button_ord_r2").performClick()
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Packed (2)").assertIsDisplayed()
     composeTestRule.onNodeWithTag("packing_filter_packed").performClick()
     composeTestRule.waitForIdle()
+    list.performScrollToNode(hasTestTag("packing_shop_card_ord_r2"))
     composeTestRule.onNodeWithTag("packing_shop_card_ord_r2").assertIsDisplayed()
 
-    // Bottom Excel export buttons remain visible
-    composeTestRule.onNodeWithTag("packing_primary_print_button").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("packing_save_excel_button").assertIsDisplayed()
+    // No permanent bottom print/export bar cluttering the packing screen
+    composeTestRule.onNodeWithTag("packing_bottom_export_bar").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("packing_primary_print_button").assertDoesNotExist()
+
+    // Tapping top Print or Share icon opens Print & Export Dispatch sheet with all Network Print, Word, and Excel actions
+    list.performScrollToNode(hasTestTag("packing_header_print_button"))
+    composeTestRule.onNodeWithTag("packing_header_print_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("packing_print_options_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("packing_sheet_print_shop_labels_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("packing_sheet_open_word_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("packing_sheet_save_word_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("packing_sheet_print_driver_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("packing_sheet_open_excel_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("packing_sheet_share_excel_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("packing_sheet_save_excel_button").assertIsDisplayed()
   }
 
   @Test
@@ -259,46 +315,87 @@ class PackingScreenTest {
     val bytes = buildPackingExcelBytes(snapshot, RoutesCatalog.R01_KANNUR_BANGALORE)
     assertTrue(bytes.isNotEmpty())
 
-    val entries = mutableMapOf<String, String>()
+    val rawEntries = mutableMapOf<String, ByteArray>()
     ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
       var entry = zis.nextEntry
       while (entry != null) {
-        entries[entry.name] = zis.readBytes().toString(Charsets.UTF_8)
+        rawEntries[entry.name] = zis.readBytes()
         zis.closeEntry()
         entry = zis.nextEntry
       }
     }
 
-    assertTrue(entries.containsKey("[Content_Types].xml"))
-    assertTrue(entries.containsKey("_rels/.rels"))
-    assertTrue(entries.containsKey("xl/workbook.xml"))
-    assertTrue(entries.containsKey("xl/_rels/workbook.xml.rels"))
-    assertTrue(entries.containsKey("xl/styles.xml"))
-    assertTrue(entries.containsKey("xl/sharedStrings.xml"))
-    assertTrue(entries.containsKey("xl/worksheets/sheet1.xml"))
-    assertTrue(entries.containsKey("xl/worksheets/sheet2.xml"))
+    assertTrue(rawEntries.containsKey("[Content_Types].xml"))
+    assertTrue(rawEntries.containsKey("_rels/.rels"))
+    assertTrue(rawEntries.containsKey("xl/workbook.xml"))
+    assertTrue(rawEntries.containsKey("xl/_rels/workbook.xml.rels"))
+    assertTrue(rawEntries.containsKey("xl/styles.xml"))
+    assertTrue(rawEntries.containsKey("xl/sharedStrings.xml"))
+    assertTrue(rawEntries.containsKey("xl/worksheets/sheet1.xml"))
+    assertTrue(rawEntries.containsKey("xl/worksheets/sheet2.xml"))
+    assertTrue(rawEntries.containsKey("xl/worksheets/_rels/sheet1.xml.rels"))
+    assertTrue(rawEntries.containsKey("xl/worksheets/_rels/sheet2.xml.rels"))
+    assertTrue(rawEntries.containsKey("xl/drawings/drawing1.xml"))
+    assertTrue(rawEntries.containsKey("xl/drawings/drawing2.xml"))
+    assertTrue(rawEntries.containsKey("xl/drawings/_rels/drawing1.xml.rels"))
+    assertTrue(rawEntries.containsKey("xl/drawings/_rels/drawing2.xml.rels"))
 
     val xmlFactory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
-    entries.forEach { (name, xml) ->
-      assertTrue("$name must start with <?xml declaration", xml.startsWith("<?xml"))
-      xmlFactory.newDocumentBuilder().parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
+    val pngEntries = rawEntries.filterKeys { it.endsWith(".png") }
+    assertTrue("Expected embedded QR PNGs inside .xlsx", pngEntries.isNotEmpty())
+    assertTrue(rawEntries.containsKey("xl/media/qr_route.png"))
+    assertTrue(pngEntries.keys.any { it.startsWith("xl/media/qr_shop_1_") })
+
+    rawEntries.forEach { (name, data) ->
+      if (name.endsWith(".xml") || name.endsWith(".rels")) {
+        val xml = data.toString(Charsets.UTF_8)
+        assertTrue("$name must start with <?xml declaration", xml.startsWith("<?xml"))
+        xmlFactory.newDocumentBuilder().parse(ByteArrayInputStream(data))
+      }
     }
 
-    val sharedStrings = entries.getValue("xl/sharedStrings.xml")
+    // Verify every embedded PNG decodes cleanly as a scannable Google Maps navigation QR code
+    val qrReader = QRCodeReader()
+    val decodedUrls = pngEntries.mapValues { (name, pngBytes) ->
+      val img = ImageIO.read(ByteArrayInputStream(pngBytes))
+      assertFalse("$name failed ImageIO decode", img == null)
+      val pixels = IntArray(img!!.width * img.height)
+      img.getRGB(0, 0, img.width, img.height, pixels, 0, img.width)
+      val source: LuminanceSource = RGBLuminanceSource(img.width, img.height, pixels)
+      qrReader.decode(BinaryBitmap(HybridBinarizer(source))).text
+    }
+
+    val routeQrDecoded = decodedUrls.getValue("xl/media/qr_route.png")
+    assertTrue(
+      "Expected GPS navigation destination in route QR, was: $routeQrDecoded",
+      routeQrDecoded.startsWith("https://www.google.com/maps/dir/?api=1&destination=11.874500,75.370400"),
+    )
+    val shopQrKey = pngEntries.keys.first { it.startsWith("xl/media/qr_shop_1_") }
+    val shopQrDecoded = decodedUrls.getValue(shopQrKey)
+    assertTrue(
+      "Expected GPS navigation URL in shop QR, was: $shopQrDecoded",
+      shopQrDecoded == "https://www.google.com/maps/dir/?api=1&destination=11.874500,75.370400&travelmode=driving",
+    )
+
+    val sharedStrings = rawEntries.getValue("xl/sharedStrings.xml").toString(Charsets.UTF_8)
     assertTrue(sharedStrings.contains("VEHICLE DETAILS"))
     assertTrue(sharedStrings.contains("Tata Ace (KL-13-AB-1122)"))
     assertTrue(sharedStrings.contains("OVERALL PACKET COUNT"))
     assertTrue(sharedStrings.contains("Banana Chips"))
     assertTrue(sharedStrings.contains("Lakshmi General Store"))
     assertTrue(sharedStrings.contains("ORD-101"))
+    assertTrue(sharedStrings.contains("MG Road, Kannur"))
+    assertTrue(sharedStrings.contains("Driver Delivery") || sharedStrings.contains("DRIVER DELIVERY MANIFEST"))
 
-    val sheet1 = entries.getValue("xl/worksheets/sheet1.xml")
+    val sheet1 = rawEntries.getValue("xl/worksheets/sheet1.xml").toString(Charsets.UTF_8)
     assertTrue(sheet1.contains("SUM("))
     assertTrue(sheet1.contains("<mergeCells"))
     assertTrue(sheet1.contains("<v>305</v>"))
+    assertTrue(sheet1.contains("<drawing r:id=\"rId1\"/>"))
 
-    val sheet2 = entries.getValue("xl/worksheets/sheet2.xml")
+    val sheet2 = rawEntries.getValue("xl/worksheets/sheet2.xml").toString(Charsets.UTF_8)
     assertTrue(sheet2.contains("<v>200</v>"))
+    assertTrue(sheet2.contains("<drawing r:id=\"rId1\"/>"))
   }
 
   @Test
@@ -396,11 +493,16 @@ class PackingScreenTest {
     }
 
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("packing_filter_pending").assertIsSelected()
     val list = composeTestRule.onNodeWithTag("packing_lazy_list")
     list.performScrollToNode(hasTestTag("packing_complete_button_ord_r1"))
     composeTestRule.onNodeWithTag("packing_complete_button_ord_r1").assertIsDisplayed()
     composeTestRule.onNodeWithTag("packing_complete_button_ord_r1").performClick()
     composeTestRule.waitForIdle()
+
+    // In default Pending view, packed ord_r1 disappears from pending list and Pending count decrements
+    composeTestRule.onNodeWithText("Pending (2)").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("packing_shop_card_ord_r1").assertDoesNotExist()
 
     // Switch to Packed section and verify "Remove from Packed" asks for confirmation
     composeTestRule.onNodeWithTag("packing_filter_packed").performClick()
@@ -581,5 +683,113 @@ class PackingScreenTest {
     assertTrue(updatedSummary.contains("BC100 x205"))
     assertEquals("Load in top crate", updatedNote)
     composeTestRule.onNodeWithText("Packed (1)").assertIsDisplayed()
+  }
+
+  @Test
+  fun packingWordExporter_generatesValidDocxWithSeparateShopPagesHeadersItemsAndQrCodes() {
+    val snapshot = buildPackingSnapshot(
+      selectedRouteId = RoutesCatalog.ALL,
+      shops = sampleShops,
+      orders = sampleOrders,
+      routes = sampleRoutes,
+      stocks = sampleStocks,
+      reverseLoadOrder = false,
+    )
+    assertEquals(3, snapshot.shopSlips.size)
+
+    val bytes = buildPackingWordBytes(snapshot, RoutesCatalog.ALL)
+    assertTrue(bytes.isNotEmpty())
+
+    val rawEntries = mutableMapOf<String, ByteArray>()
+    ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+      var entry = zis.nextEntry
+      while (entry != null) {
+        rawEntries[entry.name] = zis.readBytes()
+        zis.closeEntry()
+        entry = zis.nextEntry
+      }
+    }
+
+    assertTrue(rawEntries.containsKey("[Content_Types].xml"))
+    assertTrue(rawEntries.containsKey("_rels/.rels"))
+    assertTrue(rawEntries.containsKey("word/_rels/document.xml.rels"))
+    assertTrue(rawEntries.containsKey("word/styles.xml"))
+    assertTrue(rawEntries.containsKey("word/document.xml"))
+
+    val xmlFactory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+    rawEntries.forEach { (name, data) ->
+      if (name.endsWith(".xml") || name.endsWith(".rels")) {
+        val xml = data.toString(Charsets.UTF_8)
+        assertTrue("$name must start with <?xml declaration", xml.startsWith("<?xml"))
+        xmlFactory.newDocumentBuilder().parse(ByteArrayInputStream(data))
+      }
+    }
+
+    val documentXml = rawEntries.getValue("word/document.xml").toString(Charsets.UTF_8)
+    // 3 shops -> 2 explicit page breaks (<w:br w:type="page"/>) so every shop prints on its own sheet
+    val pageBreakCount = Regex("""<w:br\s+w:type="page"/>""").findAll(documentXml).count()
+    assertEquals(2, pageBreakCount)
+
+    // Verify Shop Names, Owners, Phones, Addresses, Order Codes & Product Lists appear in Word doc
+    assertTrue(documentXml.contains("Lakshmi General Store"))
+    assertTrue(documentXml.contains("9845011111"))
+    assertTrue(documentXml.contains("MG Road, Kannur"))
+    assertTrue(documentXml.contains("670001"))
+    assertTrue(documentXml.contains("ORD-101"))
+    assertTrue(documentXml.contains("Banana Chips"))
+    assertTrue(documentXml.contains("Malabar Supermart"))
+    assertTrue(documentXml.contains("9845022222"))
+    assertTrue(documentXml.contains("Beach Rd, Kozhikode"))
+    assertTrue(documentXml.contains("Priya Corner Shop"))
+    assertTrue(documentXml.contains("STICK ON TOP OF PACKAGE / BAG"))
+
+    // Verify all 3 embedded QR PNGs inside word/media/ decode back cleanly with ZXing
+    val pngEntries = rawEntries.filterKeys { it.startsWith("word/media/") && it.endsWith(".png") }
+    assertEquals(3, pngEntries.size)
+    val qrReader = QRCodeReader()
+    val decodedUrls = pngEntries.mapValues { (name, pngBytes) ->
+      val img = ImageIO.read(ByteArrayInputStream(pngBytes))
+      assertFalse("$name failed ImageIO decode", img == null)
+      val pixels = IntArray(img!!.width * img.height)
+      img.getRGB(0, 0, img.width, img.height, pixels, 0, img.width)
+      val source: LuminanceSource = RGBLuminanceSource(img.width, img.height, pixels)
+      qrReader.decode(BinaryBitmap(HybridBinarizer(source))).text
+    }
+    val shop1Qr = decodedUrls.entries.first { it.key.contains("shop_1") }.value
+    assertEquals(
+      "https://www.google.com/maps/dir/?api=1&destination=11.874500,75.370400&travelmode=driving",
+      shop1Qr,
+    )
+    assertTrue(decodedUrls.values.all { it.startsWith("https://www.google.com/maps/") })
+  }
+
+  @Test
+  fun packingNetworkPrintHtml_rendersOnePagePerShopLabelAndDriverManifestWithQr() {
+    val snapshot = buildPackingSnapshot(
+      selectedRouteId = RoutesCatalog.ALL,
+      shops = sampleShops,
+      orders = sampleOrders,
+      routes = sampleRoutes,
+      stocks = sampleStocks,
+      reverseLoadOrder = false,
+    )
+
+    val labelsHtml = buildShopPackageLabelsPrintHtml(snapshot, RoutesCatalog.ALL)
+    assertTrue(labelsHtml.contains("break-after: page"))
+    assertTrue(labelsHtml.contains("Lakshmi General Store"))
+    assertTrue(labelsHtml.contains("9845011111"))
+    assertTrue(labelsHtml.contains("MG Road, Kannur"))
+    assertTrue(labelsHtml.contains("Banana Chips"))
+    assertTrue(labelsHtml.contains("Malabar Supermart"))
+    assertTrue(labelsHtml.contains("Priya Corner Shop"))
+    assertTrue(labelsHtml.contains("Stick On Top Of Bag / Package"))
+    assertTrue(labelsHtml.contains("data:image/png;base64,"))
+
+    val manifestHtml = buildDriverManifestPrintHtml(snapshot, RoutesCatalog.ALL)
+    assertTrue(manifestHtml.contains("DRIVER DELIVERY MANIFEST"))
+    assertTrue(manifestHtml.contains("Combined Dispatch Fleet"))
+    assertTrue(manifestHtml.contains("Full Route QR"))
+    assertTrue(manifestHtml.contains("ORD-101"))
+    assertTrue(manifestHtml.contains("data:image/png;base64,"))
   }
 }

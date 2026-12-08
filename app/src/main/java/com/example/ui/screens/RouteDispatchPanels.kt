@@ -3,6 +3,9 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +23,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +40,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -46,11 +52,12 @@ import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.UnfoldMore
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warehouse
 import androidx.compose.material.icons.rounded.WrongLocation
 import androidx.compose.material3.Button
@@ -65,30 +72,41 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import java.util.Locale
 import com.example.data.model.DeliveryRoute
 import com.example.data.model.RoutesCatalog
@@ -102,11 +120,14 @@ import com.example.ui.theme.RouteColorDot
 import com.example.ui.theme.RouteColorPalette
 import com.example.ui.theme.RouteProgressBar
 import com.example.ui.theme.semanticColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class DispatchDrawerTab {
+  SHOPS,
   UNALLOCATED,
-  ROUTES,
   MISSING_GPS,
 }
 
@@ -124,18 +145,81 @@ private val stagingBayPresets = listOf(
   "Bay #05 - Central Dock",
 )
 
+internal const val DRAWER_MIN_FRACTION = 0.34f
+internal const val DRAWER_DEFAULT_FRACTION = 0.52f
+internal const val DRAWER_FULL_EXPANDED_FRACTION = 1.0f
+
+internal fun snapDrawerHeightFraction(
+  startFraction: Float,
+  currentFraction: Float,
+  cumulativeDragY: Float,
+): Float {
+  return when {
+    cumulativeDragY < -20f -> {
+      when {
+        startFraction < 0.45f && currentFraction < 0.62f -> DRAWER_DEFAULT_FRACTION
+        currentFraction >= 0.58f -> DRAWER_FULL_EXPANDED_FRACTION
+        else -> DRAWER_DEFAULT_FRACTION
+      }
+    }
+    cumulativeDragY > 20f -> {
+      when {
+        currentFraction <= 0.43f -> DRAWER_MIN_FRACTION
+        currentFraction <= 0.92f -> DRAWER_DEFAULT_FRACTION
+        else -> DRAWER_FULL_EXPANDED_FRACTION
+      }
+    }
+    else -> {
+      listOf(DRAWER_MIN_FRACTION, DRAWER_DEFAULT_FRACTION, DRAWER_FULL_EXPANDED_FRACTION)
+        .minBy { abs(it - currentFraction) }
+    }
+  }
+}
+
+internal fun swapShopOrderIds(
+  currentOrder: List<String>,
+  fromShopId: String,
+  toShopId: String,
+): List<String> {
+  val fromIdx = currentOrder.indexOf(fromShopId)
+  val toIdx = currentOrder.indexOf(toShopId)
+  if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return currentOrder
+  return currentOrder.toMutableList().apply {
+    val moved = removeAt(fromIdx)
+    add(toIdx, moved)
+  }
+}
+
+internal fun computeUpdatedPendingStopOrders(
+  pendingStopOrders: Map<String, List<String>>,
+  savedRoutes: List<DeliveryRoute>,
+  shops: List<Shop>,
+  routeId: String,
+  newOrder: List<String>,
+): Map<String, List<String>> {
+  val savedRoute = savedRoutes.firstOrNull { it.id == routeId } ?: return pendingStopOrders
+  val savedSequence = RoutesCatalog.sortShopsByRouteSequence(
+    shops.filter { it.routeId == routeId },
+    savedRoute,
+  ).map { it.id }
+  return if (newOrder == savedSequence) {
+    pendingStopOrders - routeId
+  } else {
+    pendingStopOrders + (routeId to newOrder)
+  }
+}
+
 @Composable
 fun AllocationDispatchDrawer(
   shops: List<Shop>,
   routes: List<DeliveryRoute>,
   selectedRouteId: String,
+  selectedShopId: String?,
   activeTab: DispatchDrawerTab,
   isExpanded: Boolean,
   checkedShopIds: Set<String>,
   onToggleExpand: () -> Unit,
   onSelectTab: (DispatchDrawerTab) -> Unit,
-  onSelectRoute: (String) -> Unit,
-  onClearRouteFilter: () -> Unit,
   onToggleShopChecked: (String) -> Unit,
   onFocusShopOnMap: (Shop) -> Unit,
   onEditRoute: (DeliveryRoute) -> Unit,
@@ -146,11 +230,28 @@ fun AllocationDispatchDrawer(
   onAssignShopToRoute: (Shop, String) -> Unit = { _, _ -> },
   onBatchAssignUnallocatedToRoute: (List<Shop>, String) -> Unit = { _, _ -> },
   onMoveShopStopOrder: (DeliveryRoute, List<String>) -> Unit = { _, _ -> },
+  isDragReorderEnabled: Boolean = true,
+  hasPendingOrderChanges: Boolean = false,
+  pendingOrderRouteCount: Int = 0,
+  onStageShopStopOrder: (routeId: String, newStopOrderIds: List<String>) -> Unit = { _, _ -> },
+  onDragReorderFinished: () -> Unit = {},
+  onRequestSavePendingOrder: () -> Unit = {},
+  onSavePendingOrderNow: () -> Unit = onRequestSavePendingOrder,
+  onDiscardPendingOrder: () -> Unit = {},
+  onVerticalDragStart: () -> Unit = {},
+  onVerticalDragDelta: (Float) -> Unit = {},
+  onVerticalDragEnd: () -> Unit = {},
+  onVerticalDragCancel: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val density = LocalDensity.current
+  val haptic = LocalHapticFeedback.current
+  var shopsListQuery by remember { mutableStateOf("") }
   var unallocatedQuery by remember { mutableStateOf("") }
   var selectedUnallocIds by remember { mutableStateOf(setOf<String>()) }
+
+  val routeMap = remember(routes) { routes.associateBy { it.id } }
 
   val unallocatedShops = remember(shops, unallocatedQuery) {
     val q = unallocatedQuery.trim().lowercase()
@@ -171,11 +272,19 @@ fun AllocationDispatchDrawer(
     shops.filter { it.latitude == 0.0 && it.longitude == 0.0 }
   }
 
+  val routeStopIdsByRouteId = remember(shops, routes) {
+    routes.associate { route ->
+      route.id to RoutesCatalog.sortShopsByRouteSequence(
+        shops.filter { it.routeId == route.id },
+        route,
+      ).map { it.id }
+    }
+  }
   val selectedRoute = remember(routes, selectedRouteId) {
     routes.firstOrNull { it.id == selectedRouteId }
   }
   val selectedRouteShops = remember(shops, selectedRouteId, selectedRoute) {
-    if (selectedRouteId == RoutesCatalog.ALL) {
+    if (selectedRoute == null) {
       emptyList()
     } else {
       RoutesCatalog.sortShopsByRouteSequence(
@@ -184,33 +293,203 @@ fun AllocationDispatchDrawer(
       )
     }
   }
+  val directoryShops = remember(shops, routes, shopsListQuery, selectedRoute) {
+    if (selectedRoute != null) {
+      emptyList()
+    } else {
+      val q = shopsListQuery.trim().lowercase()
+      val ordered = buildList {
+        routes.forEach { route ->
+          addAll(RoutesCatalog.sortShopsByRouteSequence(shops.filter { it.routeId == route.id }, route))
+        }
+        val mappedIds = map { it.id }.toSet()
+        addAll(shops.filter { it.id !in mappedIds })
+      }
+      if (q.isEmpty()) {
+        ordered
+      } else {
+        ordered.filter { shop ->
+          shop.name.lowercase().contains(q) ||
+            shop.shopCode.lowercase().contains(q) ||
+            shop.address.lowercase().contains(q) ||
+            shop.phone.lowercase().contains(q)
+        }
+      }
+    }
+  }
+
+  val listState = rememberLazyListState()
+  var draggedShopKey by remember { mutableStateOf<String?>(null) }
+  var draggedRouteId by remember { mutableStateOf<String?>(null) }
+  var draggingOffsetY by remember { mutableFloatStateOf(0f) }
+  var autoScrollSpeed by remember { mutableFloatStateOf(0f) }
+
+  val canDragReorder = isDragReorderEnabled && activeTab == DispatchDrawerTab.SHOPS && shopsListQuery.isBlank()
+  val draggableShops = if (selectedRoute != null) selectedRouteShops else directoryShops
+  val hasAnyReorderableRoute = remember(selectedRoute, selectedRouteShops, routeStopIdsByRouteId) {
+    if (selectedRoute != null) {
+      selectedRouteShops.size > 1
+    } else {
+      routeStopIdsByRouteId.values.any { it.size > 1 }
+    }
+  }
+  val itemSpacingPx = with(density) { 7.dp.toPx() }
+  val autoScrollEdgePx = with(density) { 52.dp.toPx() }
+  val maxAutoScrollStepPx = with(density) { 10.dp.toPx() }
+
+  val latestDraggableShops by rememberUpdatedState(draggableShops)
+  val latestRouteStopIdsByRouteId by rememberUpdatedState(routeStopIdsByRouteId)
+  val latestHasPendingOrderChanges by rememberUpdatedState(hasPendingOrderChanges)
+  val latestOnStageShopStopOrder by rememberUpdatedState(onStageShopStopOrder)
+  val latestOnDragReorderFinished by rememberUpdatedState(onDragReorderFinished)
+  val latestOnVerticalDragStart by rememberUpdatedState(onVerticalDragStart)
+  val latestOnVerticalDragDelta by rememberUpdatedState(onVerticalDragDelta)
+  val latestOnVerticalDragEnd by rememberUpdatedState(onVerticalDragEnd)
+  val latestOnVerticalDragCancel by rememberUpdatedState(onVerticalDragCancel)
+
+  val drawerSlideModifier = Modifier.pointerInput(Unit) {
+    detectVerticalDragGestures(
+      onDragStart = { latestOnVerticalDragStart() },
+      onVerticalDrag = { change, dragAmount ->
+        change.consume()
+        latestOnVerticalDragDelta(dragAmount)
+      },
+      onDragEnd = { latestOnVerticalDragEnd() },
+      onDragCancel = { latestOnVerticalDragCancel() },
+    )
+  }
+
+  fun trySwapDraggedShopStep(): Boolean {
+    val activeKey = draggedShopKey ?: return false
+    val activeRoute = draggedRouteId ?: return false
+    val visible = listState.layoutInfo.visibleItemsInfo
+    val pos = visible.indexOfFirst { it.key == activeKey }
+    if (pos < 0) return false
+    val currentInfo = visible[pos]
+    val shopsList = latestDraggableShops
+    val currentShop = shopsList.firstOrNull { it.id.ifBlank { it.shopCode } == activeKey } ?: return false
+    val draggedCenterY = currentInfo.offset + (currentInfo.size / 2f) + draggingOffsetY
+
+    if (draggingOffsetY > 0f && pos < visible.lastIndex) {
+      val nextInfo = visible[pos + 1]
+      val nextShop = shopsList.firstOrNull { it.id.ifBlank { it.shopCode } == nextInfo.key }
+      if (nextShop != null && nextShop.routeId == activeRoute) {
+        val nextCenterY = nextInfo.offset + (nextInfo.size / 2f)
+        if (draggedCenterY > nextCenterY) {
+          val routeOrder = latestRouteStopIdsByRouteId[activeRoute].orEmpty()
+          val swapped = swapShopOrderIds(routeOrder, currentShop.id, nextShop.id)
+          if (swapped != routeOrder) {
+            val firstIdx = listState.firstVisibleItemIndex
+            val firstOff = listState.firstVisibleItemScrollOffset
+            latestOnStageShopStopOrder(activeRoute, swapped)
+            listState.requestScrollToItem(firstIdx, firstOff)
+            draggingOffsetY -= (nextInfo.size + itemSpacingPx)
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            return true
+          }
+        }
+      }
+    } else if (draggingOffsetY < 0f && pos > 0) {
+      val prevInfo = visible[pos - 1]
+      val prevShop = shopsList.firstOrNull { it.id.ifBlank { it.shopCode } == prevInfo.key }
+      if (prevShop != null && prevShop.routeId == activeRoute) {
+        val prevCenterY = prevInfo.offset + (prevInfo.size / 2f)
+        if (draggedCenterY < prevCenterY) {
+          val routeOrder = latestRouteStopIdsByRouteId[activeRoute].orEmpty()
+          val swapped = swapShopOrderIds(routeOrder, currentShop.id, prevShop.id)
+          if (swapped != routeOrder) {
+            val firstIdx = listState.firstVisibleItemIndex
+            val firstOff = listState.firstVisibleItemScrollOffset
+            latestOnStageShopStopOrder(activeRoute, swapped)
+            listState.requestScrollToItem(firstIdx, firstOff)
+            draggingOffsetY += (prevInfo.size + itemSpacingPx)
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            return true
+          }
+        }
+      }
+    }
+    return false
+  }
+
+  LaunchedEffect(draggedShopKey, autoScrollSpeed) {
+    if (draggedShopKey != null && autoScrollSpeed != 0f) {
+      while (isActive && draggedShopKey != null && autoScrollSpeed != 0f) {
+        val scrolled = listState.scrollBy(autoScrollSpeed)
+        if (abs(scrolled) < 0.5f) break
+        draggingOffsetY += scrolled
+        trySwapDraggedShopStep()
+        delay(16L)
+      }
+    }
+  }
+
+  LaunchedEffect(selectedShopId, activeTab, selectedRouteId) {
+    if (selectedShopId == null || draggedShopKey != null) return@LaunchedEffect
+    when (activeTab) {
+      DispatchDrawerTab.SHOPS -> {
+        if (selectedRoute != null) {
+          val idx = selectedRouteShops.indexOfFirst { it.id == selectedShopId }
+          if (idx >= 0) {
+            // +1 accounts for the SelectedRouteDispatchSummaryCard header item
+            listState.animateScrollToItem(idx + 1)
+          }
+        } else {
+          val idx = directoryShops.indexOfFirst { it.id == selectedShopId }
+          if (idx >= 0) {
+            listState.animateScrollToItem(idx)
+          }
+        }
+      }
+      DispatchDrawerTab.UNALLOCATED -> {
+        val idx = unallocatedShops.indexOfFirst { it.id == selectedShopId }
+        if (idx >= 0) {
+          listState.animateScrollToItem(idx)
+        }
+      }
+      DispatchDrawerTab.MISSING_GPS -> {
+        val idx = missingGpsShops.indexOfFirst { it.id == selectedShopId }
+        if (idx >= 0) {
+          listState.animateScrollToItem(idx)
+        }
+      }
+    }
+  }
 
   Surface(
     color = MaterialTheme.colorScheme.background,
-    shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-    shadowElevation = 8.dp,
+    shape = RoundedCornerShape(
+      topStart = if (isExpanded) 0.dp else 20.dp,
+      topEnd = if (isExpanded) 0.dp else 20.dp,
+    ),
+    shadowElevation = if (isExpanded) 0.dp else 8.dp,
     modifier = modifier.fillMaxWidth(),
   ) {
     Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(bottom = 10.dp),
+      modifier = Modifier.fillMaxWidth(),
     ) {
-      // Handle & Dispatch Sheet Header
+      // Fixed Drawer Handle & Dispatch Sheet Header (tap to expand/hide map OR slide vertically)
       Column(
         modifier = Modifier
           .fillMaxWidth()
+          .then(drawerSlideModifier)
           .clickable(onClick = onToggleExpand)
-          .padding(top = 7.dp, bottom = 5.dp)
+          .padding(top = 8.dp, bottom = 6.dp)
           .testTag("drawer_header_toggle"),
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
         Box(
           modifier = Modifier
-            .width(38.dp)
+            .width(44.dp)
             .height(4.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+            .background(
+              if (isExpanded) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+              } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+              }
+            ),
         )
         Spacer(modifier = Modifier.height(6.dp))
         Row(
@@ -223,6 +502,7 @@ fun AllocationDispatchDrawer(
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
           ) {
             Icon(
               imageVector = Icons.Rounded.LocalShipping,
@@ -231,16 +511,41 @@ fun AllocationDispatchDrawer(
               modifier = Modifier.size(20.dp),
             )
             Text(
-              text = "Route Dispatch",
+              text = selectedRoute?.name?.substringAfter(":")?.trim()?.ifBlank { selectedRoute.name }?.let {
+                "$it Stops"
+              } ?: "Shop Dispatch List",
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
+            if (hasPendingOrderChanges) {
+              Surface(
+                color = MaterialTheme.colorScheme.primary,
+                shape = CircleShape,
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                  .size(34.dp)
+                  .clip(CircleShape)
+                  .clickable(onClick = onSavePendingOrderNow)
+                  .testTag("drawer_header_save_order_button"),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = Icons.Rounded.Save,
+                    contentDescription = "Save rearranged shop order",
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                }
+              }
+            }
             Surface(
               color = if (totalUnallocatedCount > 0) MaterialTheme.semanticColors.dangerContainer else MaterialTheme.colorScheme.secondaryContainer,
               shape = RoundedCornerShape(999.dp),
@@ -253,54 +558,54 @@ fun AllocationDispatchDrawer(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
               )
             }
-            Icon(
-              imageVector = if (isExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
-              contentDescription = if (isExpanded) "Collapse drawer" else "Expand drawer",
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (isExpanded) {
+              Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                  .clip(RoundedCornerShape(999.dp))
+                  .clickable(onClick = onToggleExpand)
+                  .testTag("drawer_show_map_pill"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = "Show map and restore split view",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Text(
+                    text = "Map",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                }
+              }
+            } else {
+              Icon(
+                imageVector = Icons.Rounded.ExpandLess,
+                contentDescription = "Expand list and hide map",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
           }
         }
       }
 
-      if (selectedRoute != null) {
-        SelectedRouteChecklistPanel(
-          route = selectedRoute,
-          routeShops = selectedRouteShops,
-          checkedShopIds = checkedShopIds,
-          onToggleChecked = onToggleShopChecked,
-          onFocusShopOnMap = onFocusShopOnMap,
-          onEditRouteDetails = { onEditRoute(selectedRoute) },
-          onEditRouteShops = { onEditSelectedRouteShops(selectedRoute) },
-          onRemoveFromRoute = onRemoveShopFromRoute,
-          onMoveStopUp = { idx ->
-            if (idx > 0) {
-              val mutable = selectedRouteShops.map { it.id }.toMutableList()
-              val moved = mutable.removeAt(idx)
-              mutable.add(idx - 1, moved)
-              onMoveShopStopOrder(selectedRoute, mutable)
-            }
-          },
-          onMoveStopDown = { idx ->
-            if (idx in 0 until selectedRouteShops.lastIndex) {
-              val mutable = selectedRouteShops.map { it.id }.toMutableList()
-              val moved = mutable.removeAt(idx)
-              mutable.add(idx + 1, moved)
-              onMoveShopStopOrder(selectedRoute, mutable)
-            }
-          },
-          onReorderStops = { orderedIds -> onMoveShopStopOrder(selectedRoute, orderedIds) },
-          onClearSelection = onClearRouteFilter,
-        )
-      }
-
-      // M3 Segmented Tabs matching OrderScreen / ShopListScreen tabs
+      // Fixed Segmented Tabs: Shop List / Unallocated / No GPS (also accepts vertical slide to expand/collapse)
       Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
         modifier = Modifier
           .fillMaxWidth()
-          .padding(horizontal = 16.dp, vertical = 4.dp),
+          .then(drawerSlideModifier)
+          .padding(horizontal = 12.dp, vertical = 4.dp),
       ) {
         Row(
           modifier = Modifier
@@ -308,6 +613,19 @@ fun AllocationDispatchDrawer(
             .padding(4.dp),
           horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+          val primaryLabel = if (selectedRoute != null) {
+            "Route Stops (${selectedRouteShops.size})"
+          } else {
+            "Shop List (${shops.size})"
+          }
+          DrawerSegmentedTab(
+            label = primaryLabel,
+            selected = activeTab == DispatchDrawerTab.SHOPS,
+            onClick = { onSelectTab(DispatchDrawerTab.SHOPS) },
+            modifier = Modifier
+              .weight(1f)
+              .testTag("dispatch_tab_shops"),
+          )
           DrawerSegmentedTab(
             label = "Unallocated ($totalUnallocatedCount)",
             selected = activeTab == DispatchDrawerTab.UNALLOCATED,
@@ -315,14 +633,6 @@ fun AllocationDispatchDrawer(
             modifier = Modifier
               .weight(1f)
               .testTag("dispatch_tab_unallocated"),
-          )
-          DrawerSegmentedTab(
-            label = "My Routes (${routes.size})",
-            selected = activeTab == DispatchDrawerTab.ROUTES,
-            onClick = { onSelectTab(DispatchDrawerTab.ROUTES) },
-            modifier = Modifier
-              .weight(1f)
-              .testTag("dispatch_tab_routes"),
           )
           DrawerSegmentedTab(
             label = "No GPS (${missingGpsShops.size})",
@@ -335,319 +645,517 @@ fun AllocationDispatchDrawer(
         }
       }
 
-      Spacer(modifier = Modifier.height(4.dp))
-
-      when (activeTab) {
-        DispatchDrawerTab.ROUTES -> {
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
-          ) {
-            routes.forEach { route ->
-              val assignedCount = shops.count { it.routeId == route.id }
-              val spec = RouteColorPalette.specForIndex(route.colorIndex)
-              val pct = if (route.maxCrates > 0) {
-                ((assignedCount.toFloat() / route.maxCrates.toFloat()) * 100f).roundToInt().coerceAtLeast(0)
-              } else 0
-              val progress = if (route.maxCrates > 0) {
-                (assignedCount.toFloat() / route.maxCrates.toFloat()).coerceIn(0f, 1f)
-              } else 0f
-              val isFocusedRoute = selectedRouteId == route.id
-
-              Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                  containerColor = if (isFocusedRoute) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface,
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = if (isFocusedRoute) 3.dp else 2.dp),
-                border = BorderStroke(
-                  width = if (isFocusedRoute) 1.6.dp else 1.dp,
-                  color = if (isFocusedRoute) spec.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                ),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .clip(RoundedCornerShape(16.dp))
-                  .clickable { onSelectRoute(route.id) }
-                  .testTag("route_card_${route.id}"),
+      // Sticky Tab Subheader (Search / Batch Assign Controls)
+      if (activeTab == DispatchDrawerTab.SHOPS && selectedRoute == null) {
+        StandardCompactSearchBar(
+          query = shopsListQuery,
+          onQueryChange = { shopsListQuery = it },
+          placeholder = "Search shops in list...",
+          fieldTestTag = "shops_list_search_input",
+          containerColor = MaterialTheme.colorScheme.surface,
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+      } else if (activeTab == DispatchDrawerTab.UNALLOCATED) {
+        val unallocIdSet = remember(unallocatedShops) { unallocatedShops.map { it.id }.toSet() }
+        val activeSelectedUnalloc = remember(selectedUnallocIds, unallocIdSet) {
+          selectedUnallocIds.intersect(unallocIdSet)
+        }
+        val selectedBatchShops = remember(unallocatedShops, activeSelectedUnalloc) {
+          unallocatedShops.filter { it.id in activeSelectedUnalloc }
+        }
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          StandardCompactSearchBar(
+            query = unallocatedQuery,
+            onQueryChange = { unallocatedQuery = it },
+            placeholder = "Search unallocated shops...",
+            fieldTestTag = "unallocated_search_input",
+            containerColor = MaterialTheme.colorScheme.surface,
+          )
+          if (selectedBatchShops.isNotEmpty() && routes.isNotEmpty()) {
+            Card(
+              shape = RoundedCornerShape(14.dp),
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+              border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("unallocated_batch_assign_bar"),
+            ) {
+              Column(
+                modifier = Modifier.padding(11.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Column(
-                  modifier = Modifier.padding(11.dp),
-                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Row(
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(10.dp),
-                      modifier = Modifier.weight(1f),
-                    ) {
-                      RouteColorDot(spec = spec, size = 16.dp)
-                      Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                          text = route.name,
-                          style = MaterialTheme.typography.titleSmall,
-                          fontWeight = FontWeight.Bold,
-                          color = MaterialTheme.colorScheme.onSurface,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                          text = if (spec.isCombination) spec.label else "${spec.label} • ${route.driverName}",
-                          style = MaterialTheme.typography.labelSmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                      }
-                    }
-
-                    Row(
-                      horizontalArrangement = Arrangement.spacedBy(4.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                      Surface(
-                        color = if (isFocusedRoute) spec.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
-                        shape = CircleShape,
-                        modifier = Modifier
-                          .size(34.dp)
-                          .clip(CircleShape)
-                          .clickable { onSelectRoute(route.id) }
-                          .testTag("view_route_${route.id}"),
-                      ) {
-                        Box(contentAlignment = Alignment.Center) {
-                          Icon(
-                            imageVector = Icons.Rounded.Visibility,
-                            contentDescription = "View ${route.name} shops",
-                            tint = spec.primary,
-                            modifier = Modifier.size(18.dp),
-                          )
-                        }
-                      }
-                      Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = CircleShape,
-                        modifier = Modifier
-                          .size(34.dp)
-                          .clip(CircleShape)
-                          .clickable { onEditRoute(route) }
-                          .testTag("edit_route_${route.id}"),
-                      ) {
-                        Box(contentAlignment = Alignment.Center) {
-                          Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Edit ${route.name} & Driver Details",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                          )
-                        }
-                      }
-                    }
-                  }
-
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Text(
-                      text = route.vehicle,
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                      modifier = Modifier.weight(1f),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                      text = "$assignedCount / ${route.maxCrates} Crates ($pct%)",
-                      style = MaterialTheme.typography.labelMedium,
-                      fontWeight = FontWeight.Bold,
-                      color = spec.primary,
-                    )
-                  }
-
-                  RouteProgressBar(
-                    progress = progress.coerceAtLeast(if (assignedCount > 0) 0.05f else 0f),
-                    spec = spec,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .height(7.dp),
+                  Text(
+                    text = "Assign ${selectedBatchShops.size} selected shop(s) to:",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
                   )
+                  Text(
+                    text = "Clear",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(6.dp))
+                      .clickable { selectedUnallocIds = emptySet() }
+                      .padding(horizontal = 6.dp, vertical = 2.dp),
+                  )
+                }
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  routes.forEachIndexed { idx, route ->
+                    val spec = RouteColorPalette.specForIndex(route.colorIndex)
+                    val shortName = route.name.substringAfter(":").trim().ifBlank { route.name }
+                    Surface(
+                      color = spec.primary,
+                      shape = RoundedCornerShape(9.dp),
+                      modifier = Modifier
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable {
+                          onBatchAssignUnallocatedToRoute(selectedBatchShops, route.id)
+                          selectedUnallocIds = emptySet()
+                        }
+                        .testTag("batch_assign_route_${route.id}"),
+                    ) {
+                      Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                      ) {
+                        RouteColorDot(spec = spec, size = 9.dp)
+                        Text(
+                          text = "R${idx + 1} $shortName",
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.Bold,
+                          color = spec.contrastInk,
+                          maxLines = 1,
+                        )
+                      }
+                    }
+                  }
                 }
               }
             }
-
-            // Create New Delivery Route CTA matching M3 Primary / Secondary CTAs
-            Button(
-              onClick = onCreateNewRoute,
-              shape = RoundedCornerShape(14.dp),
-              colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-              ),
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("create_new_route_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.AddCircle,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-              )
-              Spacer(modifier = Modifier.width(8.dp))
+          }
+        }
+      } else if (activeTab == DispatchDrawerTab.MISSING_GPS) {
+        Surface(
+          color = MaterialTheme.semanticColors.dangerContainer,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        ) {
+          Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.WrongLocation,
+              contentDescription = null,
+              tint = MaterialTheme.semanticColors.danger,
+              modifier = Modifier.size(22.dp),
+            )
+            Column {
               Text(
-                text = "Create New Delivery Route",
+                text = "${missingGpsShops.size} Stores Need GPS Coordinates",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
+                color = MaterialTheme.semanticColors.danger,
+              )
+              Text(
+                text = "Request shopkeeper WhatsApp pin or edit shop GPS.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.semanticColors.danger.copy(alpha = 0.85f),
               )
             }
           }
         }
+      }
 
-        DispatchDrawerTab.UNALLOCATED -> {
-          val unallocIdSet = remember(unallocatedShops) { unallocatedShops.map { it.id }.toSet() }
-          val activeSelectedUnalloc = remember(selectedUnallocIds, unallocIdSet) {
-            selectedUnallocIds.intersect(unallocIdSet)
-          }
-          val selectedBatchShops = remember(unallocatedShops, activeSelectedUnalloc) {
-            unallocatedShops.filter { it.id in activeSelectedUnalloc }
-          }
-          val routeStopCounts = remember(shops, routes) {
-            routes.associate { r -> r.id to shops.count { it.routeId == r.id } }
-          }
+      HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
 
-          Column(
+      if (hasPendingOrderChanges) {
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+            .testTag("pending_order_save_bar"),
+        ) {
+          Row(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+              .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            StandardCompactSearchBar(
-              query = unallocatedQuery,
-              onQueryChange = { unallocatedQuery = it },
-              placeholder = "Search unallocated shops...",
-              fieldTestTag = "unallocated_search_input",
-              containerColor = MaterialTheme.colorScheme.surface,
-            )
-
-            if (selectedBatchShops.isNotEmpty() && routes.isNotEmpty()) {
-              Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
-                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.SwapVert,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = "Unsaved order (${pendingOrderRouteCount.coerceAtLeast(1)} route${if (pendingOrderRouteCount > 1) "s" else ""})",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
                 modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("unallocated_batch_assign_bar"),
+                  .clip(RoundedCornerShape(8.dp))
+                  .clickable(onClick = onDiscardPendingOrder)
+                  .testTag("inline_discard_shop_order_button"),
               ) {
-                Column(
-                  modifier = Modifier.padding(11.dp),
-                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                Text(
+                  text = "Discard",
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                )
+              }
+              Surface(
+                color = MaterialTheme.colorScheme.primary,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                  .clip(RoundedCornerShape(8.dp))
+                  .clickable(onClick = onSavePendingOrderNow)
+                  .testTag("inline_save_shop_order_button"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Text(
-                      text = "Assign ${selectedBatchShops.size} selected shop(s) to:",
-                      style = MaterialTheme.typography.labelMedium,
-                      fontWeight = FontWeight.Bold,
-                      color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                      text = "Clear",
-                      style = MaterialTheme.typography.labelSmall,
-                      fontWeight = FontWeight.Bold,
-                      color = MaterialTheme.colorScheme.primary,
-                      modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { selectedUnallocIds = emptySet() }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
+                  Icon(
+                    imageVector = Icons.Rounded.Save,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(13.dp),
+                  )
+                  Text(
+                    text = "Save",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                  )
+                }
+              }
+            }
+          }
+        }
+      } else if (canDragReorder && hasAnyReorderableRoute) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .testTag("drag_reorder_hint"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.DragIndicator,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(14.dp),
+          )
+          Text(
+            text = "Press, hold & drag any shop row to rearrange stop order",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+
+      // Independently Scrollable Shop List (ONLY this LazyColumn scrolls, keeping top map & dropdown fixed)
+      LazyColumn(
+        state = listState,
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f)
+          .pointerInput(canDragReorder, activeTab, selectedRouteId) {
+            if (!canDragReorder) return@pointerInput
+            detectDragGesturesAfterLongPress(
+              onDragStart = { startOffset ->
+                val hitItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                  startOffset.y >= item.offset.toFloat() &&
+                    startOffset.y <= (item.offset + item.size).toFloat()
+                } ?: return@detectDragGesturesAfterLongPress
+                val hitShop = latestDraggableShops.firstOrNull {
+                  it.id.ifBlank { it.shopCode } == hitItem.key
+                } ?: return@detectDragGesturesAfterLongPress
+                val routeOrder = latestRouteStopIdsByRouteId[hitShop.routeId].orEmpty()
+                if (routeOrder.size <= 1) return@detectDragGesturesAfterLongPress
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                draggedShopKey = hitShop.id.ifBlank { hitShop.shopCode }
+                draggedRouteId = hitShop.routeId
+                draggingOffsetY = 0f
+                autoScrollSpeed = 0f
+              },
+              onDrag = { change, dragAmount ->
+                if (draggedShopKey == null) return@detectDragGesturesAfterLongPress
+                change.consume()
+                draggingOffsetY += dragAmount.y
+                trySwapDraggedShopStep()
+
+                val viewportHeight = listState.layoutInfo.viewportSize.height.toFloat()
+                val y = change.position.y
+                autoScrollSpeed = when {
+                  viewportHeight <= 0f -> 0f
+                  y > viewportHeight - autoScrollEdgePx -> {
+                    val ratio = ((y - (viewportHeight - autoScrollEdgePx)) / autoScrollEdgePx).coerceIn(0.2f, 1f)
+                    maxAutoScrollStepPx * ratio
                   }
-                  Row(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  y < autoScrollEdgePx -> {
+                    val ratio = ((autoScrollEdgePx - y) / autoScrollEdgePx).coerceIn(0.2f, 1f)
+                    -maxAutoScrollStepPx * ratio
+                  }
+                  else -> 0f
+                }
+              },
+              onDragEnd = {
+                val hadDrag = draggedShopKey != null
+                draggedShopKey = null
+                draggedRouteId = null
+                draggingOffsetY = 0f
+                autoScrollSpeed = 0f
+                if (hadDrag && latestHasPendingOrderChanges) {
+                  latestOnDragReorderFinished()
+                }
+              },
+              onDragCancel = {
+                draggedShopKey = null
+                draggedRouteId = null
+                draggingOffsetY = 0f
+                autoScrollSpeed = 0f
+              },
+            )
+          }
+          .testTag("route_shop_list_scroll"),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+      ) {
+        when (activeTab) {
+          DispatchDrawerTab.SHOPS -> {
+            if (selectedRoute != null) {
+              item(key = "selected_route_dispatch_summary") {
+                SelectedRouteDispatchSummaryCard(
+                  route = selectedRoute,
+                  routeShops = selectedRouteShops,
+                  checkedCount = selectedRouteShops.count { it.id in checkedShopIds },
+                  onEditRouteDetails = { onEditRoute(selectedRoute) },
+                  onEditRouteShops = { onEditSelectedRouteShops(selectedRoute) },
+                  onReorderStops = { orderedIds ->
+                    onStageShopStopOrder(selectedRoute.id, orderedIds)
+                    onDragReorderFinished()
+                  },
+                )
+              }
+
+              if (selectedRouteShops.isEmpty()) {
+                item(key = "selected_route_empty") {
+                  Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth(),
                   ) {
-                    routes.forEachIndexed { idx, route ->
-                      val spec = RouteColorPalette.specForIndex(route.colorIndex)
-                      val shortName = route.name.substringAfter(":").trim().ifBlank { route.name }
-                      Surface(
-                        color = spec.primary,
-                        shape = RoundedCornerShape(9.dp),
+                    Row(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Text(
+                        text = "No shops assigned to this route yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                      Text(
+                        text = "+ Add Stops",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                          .height(36.dp)
-                          .clip(RoundedCornerShape(9.dp))
-                          .clickable {
-                            onBatchAssignUnallocatedToRoute(selectedBatchShops, route.id)
-                            selectedUnallocIds = emptySet()
-                          }
-                          .testTag("batch_assign_route_${route.id}"),
-                      ) {
-                        Row(
-                          modifier = Modifier.padding(horizontal = 10.dp),
-                          verticalAlignment = Alignment.CenterVertically,
-                          horizontalArrangement = Arrangement.spacedBy(5.dp),
+                          .clip(RoundedCornerShape(6.dp))
+                          .clickable { onEditSelectedRouteShops(selectedRoute) }
+                          .padding(horizontal = 6.dp, vertical = 4.dp),
+                      )
+                    }
+                  }
+                }
+              } else {
+                val routeSpec = RouteColorPalette.specForIndex(selectedRoute.colorIndex)
+                itemsIndexed(
+                  items = selectedRouteShops,
+                  key = { _, shop -> shop.id.ifBlank { shop.shopCode } },
+                ) { index, shop ->
+                  val itemKey = shop.id.ifBlank { shop.shopCode }
+                  val isDragging = draggedShopKey == itemKey
+                  ChecklistStopRowCard(
+                    index = index,
+                    totalCount = selectedRouteShops.size,
+                    shop = shop,
+                    spec = routeSpec,
+                    checked = shop.id in checkedShopIds,
+                    isSelectedOnMap = shop.id == selectedShopId,
+                    isReorderable = canDragReorder && selectedRouteShops.size > 1,
+                    isDragging = isDragging,
+                    dragTranslationY = if (isDragging) draggingOffsetY else 0f,
+                    onToggleChecked = { onToggleShopChecked(shop.id) },
+                    onFocusShopOnMap = { onFocusShopOnMap(shop) },
+                    onCall = { openDialer(context, shop.phone) },
+                    onRemoveFromRoute = { onRemoveShopFromRoute(shop) },
+                  )
+                }
+              }
+            } else {
+              if (directoryShops.isEmpty()) {
+                item(key = "all_shops_empty") {
+                  Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth(),
+                  ) {
+                    Column(
+                      modifier = Modifier.padding(14.dp),
+                      verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                      Text(
+                        text = if (shopsListQuery.isNotBlank()) "No shops match \"$shopsListQuery\"." else "No active shops found.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                      if (routes.isEmpty()) {
+                        Button(
+                          onClick = onCreateNewRoute,
+                          shape = RoundedCornerShape(12.dp),
+                          modifier = Modifier.testTag("create_new_route_button"),
                         ) {
-                          RouteColorDot(spec = spec, size = 9.dp)
-                          Text(
-                            text = "R${idx + 1} $shortName",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = spec.contrastInk,
-                            maxLines = 1,
-                          )
+                          Icon(Icons.Rounded.AddCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                          Spacer(modifier = Modifier.width(6.dp))
+                          Text("Create New Delivery Route")
                         }
                       }
                     }
                   }
                 }
+              } else {
+                itemsIndexed(
+                  items = directoryShops,
+                  key = { _, shop -> shop.id.ifBlank { shop.shopCode } },
+                ) { index, shop ->
+                  val shopRoute = routeMap[shop.routeId]
+                  val spec = shopRoute?.let { RouteColorPalette.specForIndex(it.colorIndex) }
+                  val routeStopIds = shopRoute?.let { routeStopIdsByRouteId[it.id] }.orEmpty()
+                  val stopIndexInRoute = routeStopIds.indexOf(shop.id)
+                  val itemKey = shop.id.ifBlank { shop.shopCode }
+                  val isDragging = draggedShopKey == itemKey
+                  AllShopsDirectoryRowCard(
+                    displayNumber = index + 1,
+                    shop = shop,
+                    route = shopRoute,
+                    spec = spec,
+                    stopIndexInRoute = stopIndexInRoute,
+                    routeStopCount = routeStopIds.size,
+                    isSelected = shop.id == selectedShopId,
+                    isReorderable = canDragReorder && shopRoute != null && routeStopIds.size > 1 && stopIndexInRoute >= 0,
+                    isDragging = isDragging,
+                    dragTranslationY = if (isDragging) draggingOffsetY else 0f,
+                    onSelectShop = { onFocusShopOnMap(shop) },
+                    onCall = { openDialer(context, shop.phone) },
+                  )
+                }
               }
             }
+          }
+
+          DispatchDrawerTab.UNALLOCATED -> {
+            val unallocIdSet = unallocatedShops.map { it.id }.toSet()
+            val activeSelectedUnalloc = selectedUnallocIds.intersect(unallocIdSet)
+            val routeStopCounts = routes.associate { r -> r.id to shops.count { it.routeId == r.id } }
 
             if (unallocatedShops.isEmpty()) {
-              Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Text(
-                  text = "All active shops are assigned to delivery routes.",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.padding(14.dp),
-                )
+              item(key = "unallocated_empty") {
+                Card(
+                  shape = RoundedCornerShape(14.dp),
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                  elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Text(
+                    text = "All active shops are assigned to delivery routes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(14.dp),
+                  )
+                }
               }
             } else {
-              unallocatedShops.forEach { shop ->
+              items(
+                items = unallocatedShops,
+                key = { it.id.ifBlank { it.shopCode } },
+              ) { shop ->
                 val isChecked = shop.id in activeSelectedUnalloc
+                val isHighlighted = shop.id == selectedShopId || isChecked
                 Card(
                   shape = RoundedCornerShape(14.dp),
                   colors = CardDefaults.cardColors(
-                    containerColor = if (isChecked) {
-                      MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
-                    } else {
-                      MaterialTheme.colorScheme.surface
+                    containerColor = when {
+                      shop.id == selectedShopId -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                      isChecked -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
+                      else -> MaterialTheme.colorScheme.surface
                     },
                   ),
                   border = BorderStroke(
-                    width = if (isChecked) 1.4.dp else 1.dp,
-                    color = if (isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                    width = if (isHighlighted) 1.8.dp else 1.dp,
+                    color = if (isHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
                   ),
-                  elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                  elevation = CardDefaults.cardElevation(defaultElevation = if (isHighlighted) 4.dp else 2.dp),
                   modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onFocusShopOnMap(shop) }
                     .testTag("unallocated_shop_card_${shop.shopCode}"),
                 ) {
                   Column(
@@ -679,14 +1187,34 @@ fun AllocationDispatchDrawer(
                           modifier = Modifier.testTag("unalloc_check_${shop.shopCode}"),
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                          Text(
-                            text = shop.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                          )
+                          Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                          ) {
+                            Text(
+                              text = shop.name,
+                              style = MaterialTheme.typography.titleSmall,
+                              fontWeight = if (shop.id == selectedShopId) FontWeight.Bold else FontWeight.SemiBold,
+                              color = MaterialTheme.colorScheme.onSurface,
+                              maxLines = 1,
+                              overflow = TextOverflow.Ellipsis,
+                              modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (shop.id == selectedShopId) {
+                              Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = RoundedCornerShape(999.dp),
+                              ) {
+                                Text(
+                                  text = "Selected",
+                                  style = MaterialTheme.typography.labelSmall,
+                                  fontWeight = FontWeight.Bold,
+                                  color = MaterialTheme.colorScheme.onPrimary,
+                                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                )
+                              }
+                            }
+                          }
                           Text(
                             text = "${shop.address} • ${shop.phone}",
                             style = MaterialTheme.typography.bodySmall,
@@ -703,7 +1231,7 @@ fun AllocationDispatchDrawer(
                       }
                       Spacer(modifier = Modifier.width(6.dp))
                       Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (shop.id == selectedShopId) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(9.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
                         modifier = Modifier
@@ -720,14 +1248,14 @@ fun AllocationDispatchDrawer(
                           Icon(
                             imageVector = Icons.Rounded.LocationOn,
                             contentDescription = "Locate ${shop.name} on map",
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = if (shop.id == selectedShopId) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(15.dp),
                           )
                           Text(
                             text = "Map",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = if (shop.id == selectedShopId) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                           )
                         }
                       }
@@ -812,134 +1340,111 @@ fun AllocationDispatchDrawer(
                 }
               }
 
-              Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                  verticalAlignment = Alignment.CenterVertically,
+              item(key = "smart_route_optimizer_footer") {
+                Card(
+                  shape = RoundedCornerShape(14.dp),
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                  elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                  modifier = Modifier.fillMaxWidth(),
                 ) {
                   Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Rounded.AutoFixHigh,
-                      contentDescription = null,
-                      tint = MaterialTheme.colorScheme.secondary,
-                      modifier = Modifier.size(22.dp),
-                    )
-                    Column {
-                      Text(
-                        text = "Smart Route Optimizer",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                      )
-                      Text(
-                        text = "Auto-assign remaining ${unallocatedShops.size} stops",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
-                      )
-                    }
-                  }
-                  Surface(
-                    color = MaterialTheme.colorScheme.secondary,
-                    shape = RoundedCornerShape(9.dp),
                     modifier = Modifier
-                      .height(36.dp)
-                      .clip(RoundedCornerShape(9.dp))
-                      .clickable { onAutoGroupUnallocated(unallocatedShops) }
-                      .testTag("auto_group_unallocated_button"),
+                      .fillMaxWidth()
+                      .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                   ) {
-                    Box(
-                      modifier = Modifier.padding(horizontal = 12.dp),
-                      contentAlignment = Alignment.Center,
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      modifier = Modifier.weight(1f),
                     ) {
-                      Text(
-                        text = "Auto Group",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondary,
+                      Icon(
+                        imageVector = Icons.Rounded.AutoFixHigh,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(22.dp),
                       )
+                      Column {
+                        Text(
+                          text = "Smart Route Optimizer",
+                          style = MaterialTheme.typography.labelLarge,
+                          fontWeight = FontWeight.Bold,
+                          color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Text(
+                          text = "Auto-assign remaining ${unallocatedShops.size} stops",
+                          style = MaterialTheme.typography.bodySmall,
+                          color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                        )
+                      }
+                    }
+                    Surface(
+                      color = MaterialTheme.colorScheme.secondary,
+                      shape = RoundedCornerShape(9.dp),
+                      modifier = Modifier
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable { onAutoGroupUnallocated(unallocatedShops) }
+                        .testTag("auto_group_unallocated_button"),
+                    ) {
+                      Box(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                      ) {
+                        Text(
+                          text = "Auto Group",
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.Bold,
+                          color = MaterialTheme.colorScheme.onSecondary,
+                        )
+                      }
                     }
                   }
                 }
               }
             }
           }
-        }
 
-        DispatchDrawerTab.MISSING_GPS -> {
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Surface(
-              color = MaterialTheme.semanticColors.dangerContainer,
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.WrongLocation,
-                  contentDescription = null,
-                  tint = MaterialTheme.semanticColors.danger,
-                  modifier = Modifier.size(24.dp),
-                )
-                Column {
-                  Text(
-                    text = "${missingGpsShops.size} Stores Need GPS Coordinates",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.semanticColors.danger,
-                  )
-                  Text(
-                    text = "Request shopkeeper WhatsApp pin or edit shop GPS.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.semanticColors.danger.copy(alpha = 0.85f),
-                  )
-                }
-              }
-            }
-
+          DispatchDrawerTab.MISSING_GPS -> {
             if (missingGpsShops.isEmpty()) {
-              Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Text(
-                  text = "All active shops already have real GPS coordinates locked.",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.padding(14.dp),
-                )
-              }
-            } else {
-              missingGpsShops.forEach { shop ->
+              item(key = "missing_gps_empty") {
                 Card(
                   shape = RoundedCornerShape(14.dp),
                   colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                   border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
                   elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                   modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Text(
+                    text = "All active shops already have real GPS coordinates locked.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(14.dp),
+                  )
+                }
+              }
+            } else {
+              items(
+                items = missingGpsShops,
+                key = { it.id.ifBlank { it.shopCode } },
+              ) { shop ->
+                val isSelected = shop.id == selectedShopId
+                Card(
+                  shape = RoundedCornerShape(14.dp),
+                  colors = CardDefaults.cardColors(
+                    containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface,
+                  ),
+                  border = BorderStroke(
+                    width = if (isSelected) 1.8.dp else 1.dp,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                  ),
+                  elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 4.dp else 2.dp),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onFocusShopOnMap(shop) },
                 ) {
                   Row(
                     modifier = Modifier
@@ -952,7 +1457,7 @@ fun AllocationDispatchDrawer(
                       Text(
                         text = shop.name,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                       )
@@ -1003,37 +1508,36 @@ fun AllocationDispatchDrawer(
 }
 
 @Composable
-private fun SelectedRouteChecklistPanel(
+private fun SelectedRouteDispatchSummaryCard(
   route: DeliveryRoute,
   routeShops: List<Shop>,
-  checkedShopIds: Set<String>,
-  onToggleChecked: (String) -> Unit,
-  onFocusShopOnMap: (Shop) -> Unit,
+  checkedCount: Int,
   onEditRouteDetails: () -> Unit,
   onEditRouteShops: () -> Unit,
-  onRemoveFromRoute: (Shop) -> Unit,
-  onMoveStopUp: (Int) -> Unit,
-  onMoveStopDown: (Int) -> Unit,
-  onReorderStops: (List<String>) -> Unit = {},
-  onClearSelection: () -> Unit,
+  onReorderStops: (List<String>) -> Unit,
 ) {
   val context = LocalContext.current
   val spec = RouteColorPalette.specForIndex(route.colorIndex)
-  val checkedCount = routeShops.count { it.id in checkedShopIds }
+  val assignedCount = routeShops.size
+  val pct = if (route.maxCrates > 0) {
+    ((assignedCount.toFloat() / route.maxCrates.toFloat()) * 100f).roundToInt().coerceAtLeast(0)
+  } else 0
+  val progress = if (route.maxCrates > 0) {
+    (assignedCount.toFloat() / route.maxCrates.toFloat()).coerceIn(0f, 1f)
+  } else 0f
 
   Card(
     shape = RoundedCornerShape(16.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-    border = BorderStroke(1.4.dp, spec.primary.copy(alpha = 0.7f)),
+    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    border = BorderStroke(1.2.dp, spec.primary.copy(alpha = 0.55f)),
     modifier = Modifier
       .fillMaxWidth()
-      .padding(horizontal = 12.dp, vertical = 4.dp)
       .testTag("selected_route_checklist_panel"),
   ) {
     Column(
       modifier = Modifier.padding(10.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
+      verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1048,7 +1552,7 @@ private fun SelectedRouteChecklistPanel(
           RouteColorDot(spec = spec, size = 14.dp)
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "${route.name} • Shop Checklist",
+              text = "${route.name} • Dispatch Info",
               style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onSurface,
@@ -1057,9 +1561,9 @@ private fun SelectedRouteChecklistPanel(
             )
             Text(
               text = if (routeShops.size > 1) {
-                "${routeShops.size} stops (1→${routeShops.size}) • Packs reverse (${routeShops.size}→1)"
+                "${routeShops.size} stops (1→${routeShops.size}) • $checkedCount verified"
               } else {
-                "${routeShops.size} shops assigned • $checkedCount verified"
+                "${routeShops.size} stops assigned • $checkedCount verified"
               },
               style = MaterialTheme.typography.labelSmall,
               color = spec.primary,
@@ -1118,30 +1622,14 @@ private fun SelectedRouteChecklistPanel(
             modifier = Modifier
               .size(30.dp)
               .clip(CircleShape)
-              .clickable(onClick = onEditRouteDetails),
+              .clickable(onClick = onEditRouteDetails)
+              .testTag("edit_route_${route.id}"),
           ) {
             Box(contentAlignment = Alignment.Center) {
               Icon(
                 imageVector = Icons.Rounded.Edit,
-                contentDescription = "Edit route details",
+                contentDescription = "Edit route & driver details",
                 tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(16.dp),
-              )
-            }
-          }
-          Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = CircleShape,
-            modifier = Modifier
-              .size(30.dp)
-              .clip(CircleShape)
-              .clickable(onClick = onClearSelection),
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = "Show all routes",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp),
               )
             }
@@ -1149,169 +1637,412 @@ private fun SelectedRouteChecklistPanel(
         }
       }
 
-      if (routeShops.isEmpty()) {
-        Surface(
-          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-          shape = RoundedCornerShape(10.dp),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Row(
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "${route.driverName} • ${route.vehicle}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = "$assignedCount / ${route.maxCrates} Crates ($pct%)",
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+          color = spec.primary,
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "${route.stagingBay} • ${route.dispatchWindow}",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        if (route.driverPhone.isNotBlank()) {
+          Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            shape = RoundedCornerShape(8.dp),
             modifier = Modifier
-              .fillMaxWidth()
-              .padding(10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+              .clip(RoundedCornerShape(8.dp))
+              .clickable { openDialer(context, route.driverPhone) },
           ) {
-            Text(
-              text = "No shops assigned to this route yet.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-              text = "+ Add Stops",
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.Bold,
-              color = spec.primary,
-              modifier = Modifier.clickable(onClick = onEditRouteShops),
-            )
-          }
-        }
-      } else {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          routeShops.forEachIndexed { index, shop ->
-            val checked = shop.id in checkedShopIds
-            Surface(
-              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-              shape = RoundedCornerShape(10.dp),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-              modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { onFocusShopOnMap(shop) }
-                .testTag("checklist_shop_${shop.shopCode}"),
+            Row(
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Checkbox(
-                  checked = checked,
-                  onCheckedChange = { onToggleChecked(shop.id) },
-                  colors = CheckboxDefaults.colors(checkedColor = spec.primary),
-                )
-                Surface(
-                  color = spec.primary.copy(alpha = 0.14f),
-                  shape = CircleShape,
-                  modifier = Modifier.size(26.dp),
-                ) {
-                  Box(contentAlignment = Alignment.Center) {
-                    Text(
-                      text = "${index + 1}",
-                      style = MaterialTheme.typography.labelSmall,
-                      fontWeight = FontWeight.Bold,
-                      color = spec.primary,
-                    )
-                  }
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = shop.name,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    textDecoration = if (checked) TextDecoration.LineThrough else null,
-                    color = if (checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  Text(
-                    text = "${shop.shopCode} • ${shop.address}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-                if (routeShops.size > 1) {
-                  Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = CircleShape,
-                    modifier = Modifier
-                      .size(28.dp)
-                      .clip(CircleShape)
-                      .clickable(enabled = index > 0) { onMoveStopUp(index) }
-                      .testTag("route_move_up_${shop.shopCode}"),
-                  ) {
-                    Box(contentAlignment = Alignment.Center) {
-                      Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowUp,
-                        contentDescription = "Move ${shop.name} earlier",
-                        tint = if (index > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                        modifier = Modifier.size(18.dp),
-                      )
-                    }
-                  }
-                  Spacer(modifier = Modifier.width(2.dp))
-                  Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = CircleShape,
-                    modifier = Modifier
-                      .size(28.dp)
-                      .clip(CircleShape)
-                      .clickable(enabled = index < routeShops.lastIndex) { onMoveStopDown(index) }
-                      .testTag("route_move_down_${shop.shopCode}"),
-                  ) {
-                    Box(contentAlignment = Alignment.Center) {
-                      Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Move ${shop.name} later",
-                        tint = if (index < routeShops.lastIndex) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                        modifier = Modifier.size(18.dp),
-                      )
-                    }
-                  }
-                  Spacer(modifier = Modifier.width(4.dp))
-                }
-                Surface(
-                  color = MaterialTheme.colorScheme.secondaryContainer,
-                  shape = CircleShape,
-                  modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .clickable { openDialer(context, shop.phone) },
-                ) {
-                  Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                      imageVector = Icons.Rounded.Call,
-                      contentDescription = "Call ${shop.name}",
-                      tint = MaterialTheme.colorScheme.secondary,
-                      modifier = Modifier.size(15.dp),
-                    )
-                  }
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                Surface(
-                  color = MaterialTheme.semanticColors.dangerContainer,
-                  shape = CircleShape,
-                  modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .clickable { onRemoveFromRoute(shop) },
-                ) {
-                  Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                      imageVector = Icons.Rounded.RemoveCircleOutline,
-                      contentDescription = "Remove ${shop.name} from route",
-                      tint = MaterialTheme.semanticColors.danger,
-                      modifier = Modifier.size(16.dp),
-                    )
-                  }
-                }
-              }
+              Icon(
+                imageVector = Icons.Rounded.Call,
+                contentDescription = "Call driver ${route.driverName}",
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(12.dp),
+              )
+              Text(
+                text = "Driver",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+              )
             }
           }
+        }
+      }
+
+      RouteProgressBar(
+        progress = progress.coerceAtLeast(if (assignedCount > 0) 0.05f else 0f),
+        spec = spec,
+        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(6.dp),
+      )
+    }
+  }
+}
+
+@Composable
+private fun ChecklistStopRowCard(
+  index: Int,
+  totalCount: Int,
+  shop: Shop,
+  spec: com.example.ui.theme.RouteColorSpec,
+  checked: Boolean,
+  isSelectedOnMap: Boolean,
+  isReorderable: Boolean,
+  isDragging: Boolean,
+  dragTranslationY: Float,
+  onToggleChecked: () -> Unit,
+  onFocusShopOnMap: () -> Unit,
+  onCall: () -> Unit,
+  onRemoveFromRoute: () -> Unit,
+) {
+  Surface(
+    color = when {
+      isDragging -> spec.primary.copy(alpha = 0.22f)
+      isSelectedOnMap -> spec.primary.copy(alpha = 0.16f)
+      else -> MaterialTheme.colorScheme.surface
+    },
+    shape = RoundedCornerShape(12.dp),
+    shadowElevation = when {
+      isDragging -> 10.dp
+      isSelectedOnMap -> 4.dp
+      else -> 1.dp
+    },
+    border = BorderStroke(
+      width = if (isDragging || isSelectedOnMap) 2.dp else 1.dp,
+      color = if (isDragging || isSelectedOnMap) spec.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+    ),
+    modifier = Modifier
+      .fillMaxWidth()
+      .zIndex(if (isDragging) 1f else 0f)
+      .graphicsLayer {
+        if (isDragging) {
+          translationY = dragTranslationY
+          scaleX = 1.02f
+          scaleY = 1.02f
+        }
+      }
+      .clip(RoundedCornerShape(12.dp))
+      .clickable(onClick = onFocusShopOnMap)
+      .testTag("checklist_shop_${shop.shopCode}"),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(start = 4.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Checkbox(
+        checked = checked,
+        onCheckedChange = { onToggleChecked() },
+        colors = CheckboxDefaults.colors(checkedColor = spec.primary),
+      )
+      Surface(
+        color = if (isSelectedOnMap || isDragging) spec.primary else spec.primary.copy(alpha = 0.14f),
+        shape = CircleShape,
+        modifier = Modifier.size(28.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Text(
+            text = "${index + 1}",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (isSelectedOnMap || isDragging) spec.contrastInk else spec.primary,
+          )
+        }
+      }
+      Spacer(modifier = Modifier.width(8.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text(
+            text = shop.name,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (isSelectedOnMap || isDragging) FontWeight.Bold else FontWeight.SemiBold,
+            textDecoration = if (checked) TextDecoration.LineThrough else null,
+            color = if (checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (isSelectedOnMap && !isDragging) {
+            Surface(
+              color = spec.primary,
+              shape = RoundedCornerShape(999.dp),
+            ) {
+              Text(
+                text = "Selected",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = spec.contrastInk,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+              )
+            }
+          }
+        }
+        Text(
+          text = "${shop.shopCode} • ${shop.address}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      if (isReorderable && totalCount > 1) {
+        Icon(
+          imageVector = Icons.Rounded.DragIndicator,
+          contentDescription = "Hold and drag ${shop.name} to reorder",
+          tint = if (isDragging) spec.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+          modifier = Modifier
+            .padding(horizontal = 4.dp)
+            .size(20.dp)
+            .semantics(mergeDescendants = true) {}
+            .testTag("drag_handle_${shop.shopCode}"),
+        )
+      }
+      Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = CircleShape,
+        modifier = Modifier
+          .size(30.dp)
+          .clip(CircleShape)
+          .clickable(onClick = onCall),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = Icons.Rounded.Call,
+            contentDescription = "Call ${shop.name}",
+            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(15.dp),
+          )
+        }
+      }
+      Spacer(modifier = Modifier.width(4.dp))
+      Surface(
+        color = MaterialTheme.semanticColors.dangerContainer,
+        shape = CircleShape,
+        modifier = Modifier
+          .size(30.dp)
+          .clip(CircleShape)
+          .clickable(onClick = onRemoveFromRoute),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = Icons.Rounded.RemoveCircleOutline,
+            contentDescription = "Remove ${shop.name} from route",
+            tint = MaterialTheme.semanticColors.danger,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AllShopsDirectoryRowCard(
+  displayNumber: Int,
+  shop: Shop,
+  route: DeliveryRoute?,
+  spec: com.example.ui.theme.RouteColorSpec?,
+  stopIndexInRoute: Int,
+  routeStopCount: Int,
+  isSelected: Boolean,
+  isReorderable: Boolean,
+  isDragging: Boolean,
+  dragTranslationY: Float,
+  onSelectShop: () -> Unit,
+  onCall: () -> Unit,
+) {
+  val accentColor = spec?.primary ?: MaterialTheme.colorScheme.primary
+  Surface(
+    color = when {
+      isDragging -> accentColor.copy(alpha = 0.2f)
+      isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+      else -> MaterialTheme.colorScheme.surface
+    },
+    shape = RoundedCornerShape(14.dp),
+    shadowElevation = when {
+      isDragging -> 10.dp
+      isSelected -> 4.dp
+      else -> 1.5.dp
+    },
+    border = BorderStroke(
+      width = if (isDragging || isSelected) 2.dp else 1.dp,
+      color = if (isDragging || isSelected) accentColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+    ),
+    modifier = Modifier
+      .fillMaxWidth()
+      .zIndex(if (isDragging) 1f else 0f)
+      .graphicsLayer {
+        if (isDragging) {
+          translationY = dragTranslationY
+          scaleX = 1.02f
+          scaleY = 1.02f
+        }
+      }
+      .clip(RoundedCornerShape(14.dp))
+      .clickable(onClick = onSelectShop)
+      .testTag("shop_list_item_${shop.shopCode}"),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 10.dp, vertical = 9.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Surface(
+        color = if (isSelected || isDragging) accentColor else (spec?.primary?.copy(alpha = 0.14f) ?: MaterialTheme.colorScheme.surfaceVariant),
+        shape = CircleShape,
+        modifier = Modifier.size(30.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Text(
+            text = "$displayNumber",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (isSelected || isDragging) (spec?.contrastInk ?: MaterialTheme.colorScheme.onPrimary) else (spec?.primary ?: MaterialTheme.colorScheme.onSurfaceVariant),
+          )
+        }
+      }
+
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text(
+            text = shop.name,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (isSelected && !isDragging) {
+            Surface(
+              color = accentColor,
+              shape = RoundedCornerShape(999.dp),
+            ) {
+              Text(
+                text = "Selected",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = spec?.contrastInk ?: MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+              )
+            }
+          }
+        }
+
+        Text(
+          text = "${shop.shopCode} • ${shop.address}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Surface(
+            color = spec?.primary?.copy(alpha = 0.14f) ?: MaterialTheme.semanticColors.dangerContainer,
+            shape = RoundedCornerShape(999.dp),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              if (spec != null) {
+                RouteColorDot(spec = spec, size = 8.dp)
+              }
+              val routeShortName = route?.name?.substringAfter(":")?.trim()?.ifBlank { route.name }
+              val pillText = when {
+                routeShortName == null -> "Unallocated"
+                routeStopCount > 1 && stopIndexInRoute >= 0 -> "$routeShortName • #${stopIndexInRoute + 1}"
+                else -> routeShortName
+              }
+              Text(
+                text = pillText,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = spec?.primary ?: MaterialTheme.semanticColors.danger,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+      }
+
+      if (isReorderable && route != null && routeStopCount > 1 && stopIndexInRoute >= 0) {
+        Icon(
+          imageVector = Icons.Rounded.DragIndicator,
+          contentDescription = "Hold and drag ${shop.name} to reorder",
+          tint = if (isDragging) accentColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+          modifier = Modifier
+            .size(22.dp)
+            .semantics(mergeDescendants = true) {}
+            .testTag("drag_handle_${shop.shopCode}"),
+        )
+      }
+
+      Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = CircleShape,
+        modifier = Modifier
+          .size(32.dp)
+          .clip(CircleShape)
+          .clickable(onClick = onCall),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = Icons.Rounded.Call,
+            contentDescription = "Call ${shop.name}",
+            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(15.dp),
+          )
         }
       }
     }
@@ -1921,24 +2652,34 @@ fun EditRouteShopsSheet(
   route: DeliveryRoute,
   allShops: List<Shop>,
   onDismiss: () -> Unit,
-  onApplyChanges: (toAssignIds: List<String>, toUnassignIds: List<String>) -> Unit,
+  onApplyChanges: (toAssignIds: List<String>, toUnassignIds: List<String>, orderedStopIds: List<String>) -> Unit,
 ) {
   val spec = RouteColorPalette.specForIndex(route.colorIndex)
   var query by remember { mutableStateOf("") }
   val selectedShopIds = remember(route.id, allShops) {
     mutableStateListOf<String>().apply {
-      addAll(allShops.filter { it.routeId == route.id }.map { it.id })
+      addAll(
+        RoutesCatalog.sortShopsByRouteSequence(
+          allShops.filter { it.routeId == route.id },
+          route,
+        ).map { it.id },
+      )
     }
   }
 
-  val filtered = remember(allShops, query) {
+  val shopMap = remember(allShops) { allShops.associateBy { it.id } }
+  val filtered = remember(allShops, selectedShopIds.toList(), query) {
     val q = query.trim().lowercase()
-    allShops.filter { s ->
+    val matches: (Shop) -> Boolean = { s ->
       q.isEmpty() ||
         s.name.lowercase().contains(q) ||
         s.shopCode.lowercase().contains(q) ||
         s.address.lowercase().contains(q)
     }
+    val selectedOrdered = selectedShopIds.mapNotNull { shopMap[it] }.filter(matches)
+    val selectedSet = selectedShopIds.toSet()
+    val unselected = allShops.filter { it.id !in selectedSet && matches(it) }
+    selectedOrdered + unselected
   }
 
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1968,7 +2709,7 @@ fun EditRouteShopsSheet(
           RouteColorDot(spec = spec, size = 16.dp)
           Column {
             Text(
-              text = "EDIT SHOPS IN ROUTE",
+              text = "EDIT & REORDER ROUTE STOPS",
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.Bold,
               color = spec.primary,
@@ -2016,7 +2757,8 @@ fun EditRouteShopsSheet(
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         items(filtered, key = { it.id.ifBlank { it.shopCode } }) { shop ->
-          val checked = shop.id in selectedShopIds
+          val selectedIndex = selectedShopIds.indexOf(shop.id)
+          val checked = selectedIndex >= 0
           Surface(
             color = if (checked) {
               MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
@@ -2048,6 +2790,23 @@ fun EditRouteShopsSheet(
                 },
                 colors = CheckboxDefaults.colors(checkedColor = spec.primary),
               )
+              if (checked) {
+                Surface(
+                  color = spec.primary,
+                  shape = CircleShape,
+                  modifier = Modifier.size(24.dp),
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Text(
+                      text = "${selectedIndex + 1}",
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = spec.contrastInk,
+                    )
+                  }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+              }
               Column(modifier = Modifier.weight(1f)) {
                 Text(
                   text = shop.name,
@@ -2073,6 +2832,55 @@ fun EditRouteShopsSheet(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
+                }
+              }
+              if (checked && selectedShopIds.size > 1) {
+                Surface(
+                  color = MaterialTheme.colorScheme.surfaceVariant,
+                  shape = CircleShape,
+                  modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = selectedIndex > 0) {
+                      if (selectedIndex > 0) {
+                        val moved = selectedShopIds.removeAt(selectedIndex)
+                        selectedShopIds.add(selectedIndex - 1, moved)
+                      }
+                    }
+                    .testTag("sheet_move_up_${shop.shopCode}"),
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                      imageVector = Icons.Rounded.KeyboardArrowUp,
+                      contentDescription = "Move ${shop.name} earlier",
+                      tint = if (selectedIndex > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Surface(
+                  color = MaterialTheme.colorScheme.surfaceVariant,
+                  shape = CircleShape,
+                  modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = selectedIndex < selectedShopIds.lastIndex) {
+                      if (selectedIndex in 0 until selectedShopIds.lastIndex) {
+                        val moved = selectedShopIds.removeAt(selectedIndex)
+                        selectedShopIds.add(selectedIndex + 1, moved)
+                      }
+                    }
+                    .testTag("sheet_move_down_${shop.shopCode}"),
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                      imageVector = Icons.Rounded.KeyboardArrowDown,
+                      contentDescription = "Move ${shop.name} later",
+                      tint = if (selectedIndex < selectedShopIds.lastIndex) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
                 }
               }
             }
@@ -2104,10 +2912,11 @@ fun EditRouteShopsSheet(
         Button(
           onClick = {
             val originallyInRoute = allShops.filter { it.routeId == route.id }.map { it.id }.toSet()
-            val targetSet = selectedShopIds.toSet()
-            val toAssign = targetSet.filter { it !in originallyInRoute }
+            val orderedSelected = selectedShopIds.toList()
+            val targetSet = orderedSelected.toSet()
+            val toAssign = orderedSelected.filter { it !in originallyInRoute }
             val toUnassign = originallyInRoute.filter { it !in targetSet }
-            onApplyChanges(toAssign, toUnassign)
+            onApplyChanges(toAssign, toUnassign, orderedSelected)
           },
           shape = RoundedCornerShape(12.dp),
           colors = ButtonDefaults.buttonColors(

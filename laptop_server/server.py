@@ -34,8 +34,14 @@ import os
 import socket
 import sqlite3
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
+
+try:
+    import dmc_extension
+except ImportError:
+    dmc_extension = None
 
 DEFAULT_WINDOWS_DIR = r"D:\IDEAS AND PLANS\1 BANANA CHIPS\LOCAL SERVER"
 PORT = int(os.environ.get("HOMELY_PORT") or os.environ.get("SNACKROUTE_PORT", "8787"))
@@ -243,6 +249,8 @@ def init_db():
             """
         )
         conn.commit()
+    if dmc_extension is not None:
+        dmc_extension.init_dmc_db(DB_PATH, DATA_DIR)
     write_snapshots()
 
 
@@ -260,36 +268,38 @@ def decode_route_row(r):
     return row
 
 
+def collect_all_data_dict():
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = dict_factory
+        shops = conn.execute("SELECT * FROM shops ORDER BY updatedAtMillis DESC").fetchall()
+        orders = conn.execute("SELECT * FROM orders ORDER BY updatedAtMillis DESC").fetchall()
+        routes = [decode_route_row(r) for r in conn.execute("SELECT * FROM routes ORDER BY colorIndex ASC, id ASC").fetchall()]
+        products = conn.execute("SELECT * FROM products ORDER BY updatedAtMillis DESC").fetchall()
+        payments = conn.execute("SELECT * FROM payments ORDER BY updatedAtMillis DESC").fetchall()
+        supplier_bills = conn.execute("SELECT * FROM supplier_bills ORDER BY updatedAtMillis DESC").fetchall()
+        suppliers = conn.execute("SELECT * FROM suppliers ORDER BY updatedAtMillis DESC").fetchall()
+    return {
+        "updatedAtMillis": int(time.time() * 1000),
+        "exportedAt": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "dataDir": DATA_DIR,
+        "routes": routes,
+        "shops": shops,
+        "orders": orders,
+        "products": products,
+        "payments": payments,
+        "supplierBills": supplier_bills,
+        "suppliers": suppliers,
+    }
+
+
 def write_snapshots():
     """Keep human-readable JSON & CSV backups synced inside DATA_DIR on every update."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
-            conn.row_factory = dict_factory
-            shops = conn.execute("SELECT * FROM shops ORDER BY updatedAtMillis DESC").fetchall()
-            orders = conn.execute("SELECT * FROM orders ORDER BY updatedAtMillis DESC").fetchall()
-            routes = [decode_route_row(r) for r in conn.execute("SELECT * FROM routes ORDER BY colorIndex ASC, id ASC").fetchall()]
-            products = conn.execute("SELECT * FROM products ORDER BY updatedAtMillis DESC").fetchall()
-            payments = conn.execute("SELECT * FROM payments ORDER BY updatedAtMillis DESC").fetchall()
-            supplier_bills = conn.execute("SELECT * FROM supplier_bills ORDER BY updatedAtMillis DESC").fetchall()
-            suppliers = conn.execute("SELECT * FROM suppliers ORDER BY updatedAtMillis DESC").fetchall()
+        snapshot = collect_all_data_dict()
+        shops = snapshot["shops"]
 
         with open(JSON_SNAPSHOT_PATH, "w", encoding="utf-8") as f:
-            json.dump(
-                {
-                    "updatedAtMillis": int(time.time() * 1000),
-                    "dataDir": DATA_DIR,
-                    "routes": routes,
-                    "shops": shops,
-                    "orders": orders,
-                    "products": products,
-                    "payments": payments,
-                    "supplierBills": supplier_bills,
-                    "suppliers": suppliers,
-                },
-                f,
-                indent=2,
-                ensure_ascii=False,
-            )
+            json.dump(snapshot, f, indent=2, ensure_ascii=False)
 
         cols = [
             "id", "shopCode", "name", "ownerName", "phone", "secondaryPhone",
@@ -303,6 +313,26 @@ def write_snapshots():
                 writer.writerow([s.get(c, "") for c in cols])
     except Exception as exc:
         print(f"[Warn] Could not write snapshot files: {exc}")
+
+
+def create_timestamped_backup():
+    snapshot = collect_all_data_dict()
+    backups_dir = os.path.join(DATA_DIR, "backups")
+    os.makedirs(backups_dir, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    backup_path = os.path.join(backups_dir, f"homely_backup_{ts}.json")
+    with open(backup_path, "w", encoding="utf-8") as f:
+        json.dump(snapshot, f, indent=2, ensure_ascii=False)
+    counts = {
+        "routes": len(snapshot["routes"]),
+        "shops": len(snapshot["shops"]),
+        "orders": len(snapshot["orders"]),
+        "products": len(snapshot["products"]),
+        "payments": len(snapshot["payments"]),
+        "supplierBills": len(snapshot["supplierBills"]),
+        "suppliers": len(snapshot["suppliers"]),
+    }
+    return {"ok": True, "backupFile": backup_path, "counts": counts}
 
 
 def get_lan_ips():
@@ -333,22 +363,31 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <title>Homely by Homie Laptop Local Server</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; background: #FAF7F2; color: #1A1F1C; margin: 0; padding: 20px; }
-    .wrap { max-width: 1120px; margin: 0 auto; }
+    .wrap { max-width: 1220px; margin: 0 auto; }
     .header { background: #1F4E43; color: #fff; padding: 18px 22px; border-radius: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
     .header h1 { margin: 0; font-size: 20px; }
     .header p { margin: 4px 0 0; opacity: 0.9; font-size: 13px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .btn { background: #D95300; color: #fff; border: none; padding: 9px 14px; border-radius: 10px; font-weight: 600; cursor: pointer; text-decoration: none; font-size: 13px; }
     .btn.secondary { background: #fff; color: #1F4E43; }
-    .grid { display: grid; grid-template-columns: 1fr 2fr; gap: 16px; margin-top: 16px; }
-    @media (max-width: 840px) { .grid { grid-template-columns: 1fr; } }
-    .card { background: #fff; border-radius: 14px; padding: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    .btn.small { padding: 5px 10px; font-size: 11px; border-radius: 7px; }
+    .grid { display: grid; grid-template-columns: 340px 1fr; gap: 16px; margin-top: 16px; align-items: start; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: #fff; border-radius: 14px; padding: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); overflow-x: auto; }
     label { display: block; font-size: 12px; font-weight: 600; margin-top: 10px; color: #5D6560; }
     input, select, textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #DCD3C6; border-radius: 8px; margin-top: 4px; font-size: 13px; }
     table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
-    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #F0EAE0; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #F0EAE0; vertical-align: top; }
     th { color: #5D6560; font-size: 12px; }
     .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #CDEEE5; color: #1F4E43; font-size: 11px; font-weight: 700; }
     .meta-bar { background: #EFECE6; padding: 10px 14px; border-radius: 10px; margin-top: 12px; font-size: 12px; color: #3D4540; }
+    .status-toast { display:none; margin-top:10px; padding:10px 14px; border-radius:10px; background:#CDEEE5; color:#1F4E43; font-size:12px; font-weight:600; }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+    .tab-btn { border: 1px solid #DCD3C6; background: #FAF7F2; color: #3D4540; padding: 7px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .tab-btn.active { background: #1F4E43; color: #fff; border-color: #1F4E43; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    pre.json-view { background: #F5F1EA; padding: 12px; border-radius: 10px; font-size: 12px; max-height: 520px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
   </style>
 </head>
 <body>
@@ -356,21 +395,28 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <div class="header">
     <div>
       <h1>Homely by Homie Laptop Local Server</h1>
-      <p>Live SQLite + JSON + CSV Storage • Bidirectional Sync with Phone & Global Cloud</p>
+      <p>Live SQLite + JSON + CSV Storage • Safe Backup & Bidirectional Sync</p>
     </div>
-    <div style="display:flex;gap:8px;">
+    <div class="actions">
+      <button class="btn" onclick="createBackup()">Save Snapshot Backup</button>
+      <button class="btn secondary" onclick="copyAllJson()">Copy All JSON</button>
       <a class="btn secondary" href="/api/export.csv">Download CSV</a>
       <a class="btn secondary" href="/api/export.json">Download JSON</a>
-      <button class="btn" onclick="loadAll()">Refresh</button>
+      <button class="btn secondary" onclick="loadAll()">Refresh</button>
     </div>
   </div>
 
   <div class="meta-bar" id="serverMeta">Loading server folder & LAN address...</div>
+  <div class="status-toast" id="statusToast"></div>
 
   <div class="grid">
     <div class="card">
-      <h3 style="margin-top:0;">Add / Update Shop on Laptop</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3 style="margin:0;" id="formTitle">Add / Update Shop</h3>
+        <button class="btn small secondary" type="button" onclick="resetShopForm()">New</button>
+      </div>
       <form id="shopForm" onsubmit="saveShop(event)">
+        <input type="hidden" id="editingShopId" value="" />
         <label>Shop Code</label>
         <input id="shopCode" placeholder="SHOP-000201" required />
         <label>Shop Name</label>
@@ -397,45 +443,125 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     </div>
 
     <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <h3 style="margin:0;">Saved Shops (<span id="shopCount">0</span>)</h3>
-        <input id="searchBox" placeholder="Filter shops..." oninput="renderShops()" style="width:210px;margin:0;" />
+      <div class="tabs">
+        <button class="tab-btn active" onclick="switchTab('shops', this)">Shops (<span id="shopCount">0</span>)</button>
+        <button class="tab-btn" onclick="switchTab('orders', this)">Orders (<span id="orderCount">0</span>)</button>
+        <button class="tab-btn" onclick="switchTab('products', this)">Products (<span id="productCount">0</span>)</button>
+        <button class="tab-btn" onclick="switchTab('routes', this)">Routes (<span id="routeCount">0</span>)</button>
+        <button class="tab-btn" onclick="switchTab('payments', this)">Payments (<span id="paymentCount">0</span>)</button>
+        <button class="tab-btn" onclick="switchTab('bills', this)">Supplier Bills (<span id="billCount">0</span>)</button>
+        <button class="tab-btn" onclick="switchTab('suppliers', this)">Suppliers (<span id="supplierCount">0</span>)</button>
+        <button class="tab-btn" onclick="switchTab('json', this)">Raw JSON</button>
       </div>
-      <table>
-        <thead>
-          <tr><th>Code</th><th>Shop & Owner</th><th>Phone</th><th>Route</th><th>Status</th></tr>
-        </thead>
-        <tbody id="shopsTable"></tbody>
-      </table>
 
-      <h3 style="margin-top:22px;">Saved Orders (<span id="orderCount">0</span>)</h3>
-      <table>
-        <thead>
-          <tr><th>Order</th><th>Shop</th><th>Items</th><th>Amount</th><th>Date</th></tr>
-        </thead>
-        <tbody id="ordersTable"></tbody>
-      </table>
+      <div id="tab-shops" class="tab-panel active">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <small style="color:#5D6560;">Click Edit on any row to safely update that record without duplicating its ID.</small>
+          <input id="searchBox" placeholder="Filter shops..." oninput="renderShops()" style="width:220px;margin:0;" />
+        </div>
+        <table>
+          <thead>
+            <tr><th>Code</th><th>Shop & Owner</th><th>Phone</th><th>Route</th><th>Status</th><th>Action</th></tr>
+          </thead>
+          <tbody id="shopsTable"></tbody>
+        </table>
+      </div>
+
+      <div id="tab-orders" class="tab-panel">
+        <table>
+          <thead><tr><th>Order</th><th>Shop</th><th>Items</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
+          <tbody id="ordersTable"></tbody>
+        </table>
+      </div>
+
+      <div id="tab-products" class="tab-panel">
+        <table>
+          <thead><tr><th>Code</th><th>Name</th><th>Category</th><th>Wholesale</th><th>Stock</th><th>Status</th></tr></thead>
+          <tbody id="productsTable"></tbody>
+        </table>
+      </div>
+
+      <div id="tab-routes" class="tab-panel">
+        <table>
+          <thead><tr><th>Route ID</th><th>Name</th><th>Driver</th><th>Vehicle</th><th>Stops</th></tr></thead>
+          <tbody id="routesTable"></tbody>
+        </table>
+      </div>
+
+      <div id="tab-payments" class="tab-panel">
+        <table>
+          <thead><tr><th>Receipt</th><th>Direction</th><th>Party</th><th>Amount</th><th>Method</th><th>Date</th></tr></thead>
+          <tbody id="paymentsTable"></tbody>
+        </table>
+      </div>
+
+      <div id="tab-bills" class="tab-panel">
+        <table>
+          <thead><tr><th>Bill #</th><th>Supplier</th><th>Total</th><th>Paid</th><th>Due Date</th><th>Status</th></tr></thead>
+          <tbody id="billsTable"></tbody>
+        </table>
+      </div>
+
+      <div id="tab-suppliers" class="tab-panel">
+        <table>
+          <thead><tr><th>Code</th><th>Supplier</th><th>Contact</th><th>Phone</th><th>Status</th></tr></thead>
+          <tbody id="suppliersTable"></tbody>
+        </table>
+      </div>
+
+      <div id="tab-json" class="tab-panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <small style="color:#5D6560;">Read-only full server snapshot JSON (same data saved in homely_data.json)</small>
+          <button class="btn small" type="button" onclick="copyAllJson()">Copy Raw JSON</button>
+        </div>
+        <pre class="json-view" id="rawJsonView">Loading...</pre>
+      </div>
     </div>
   </div>
 </div>
 
 <script>
 let allShops = [];
+let fullSnapshot = {};
+
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function showToast(msg) {
+  const el = document.getElementById('statusToast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  setTimeout(() => { el.style.display = 'none'; }, 5500);
+}
+
+function switchTab(name, btn) {
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  if (btn) btn.classList.add('active');
+}
+
 async function loadAll() {
-  const [hRes, sRes, oRes, rRes] = await Promise.all([
+  const [hRes, expRes] = await Promise.all([
     fetch('/api/health'),
-    fetch('/api/shops'),
-    fetch('/api/orders'),
-    fetch('/api/routes')
+    fetch('/api/export.json')
   ]);
   const health = await hRes.json();
-  allShops = await sRes.json();
-  const orders = await oRes.json();
-  const routes = await rRes.json();
+  fullSnapshot = await expRes.json();
+
+  allShops = fullSnapshot.shops || [];
+  const orders = fullSnapshot.orders || [];
+  const routes = fullSnapshot.routes || [];
+  const products = fullSnapshot.products || [];
+  const payments = fullSnapshot.payments || [];
+  const bills = fullSnapshot.supplierBills || [];
+  const suppliers = fullSnapshot.suppliers || [];
 
   document.getElementById('serverMeta').innerHTML =
-    `<b>Storage Folder:</b> ${health.dataDir || ''} &nbsp;|&nbsp; ` +
-    `<b>Phone App URL(s):</b> ${(health.urls || []).join(' , ')}`;
+    `<b>Storage Folder:</b> ${esc(health.dataDir || '')} &nbsp;|&nbsp; ` +
+    `<b>Backups Folder:</b> ${esc(health.backupDir || '')} &nbsp;|&nbsp; ` +
+    `<b>Phone App URL(s):</b> ${(health.urls || []).map(esc).join(' , ')}`;
 
   if (routes.length > 0) {
     const sel = document.getElementById('routeId');
@@ -452,22 +578,90 @@ async function loadAll() {
 
   document.getElementById('shopCount').textContent = allShops.length;
   document.getElementById('orderCount').textContent = orders.length;
+  document.getElementById('productCount').textContent = products.length;
+  document.getElementById('routeCount').textContent = routes.length;
+  document.getElementById('paymentCount').textContent = payments.length;
+  document.getElementById('billCount').textContent = bills.length;
+  document.getElementById('supplierCount').textContent = suppliers.length;
+
   renderShops();
   document.getElementById('ordersTable').innerHTML = orders.map(o =>
-    `<tr><td><span class="pill">${o.orderCode}</span></td><td>${o.shopName}</td><td>${o.itemsSummary}</td><td>₹${o.totalAmount}</td><td>${o.orderDate}</td></tr>`
-  ).join('') || '<tr><td colspan="5">No orders synced yet.</td></tr>';
+    `<tr><td><span class="pill">${esc(o.orderCode)}</span></td><td>${esc(o.shopName)}</td><td>${esc(o.itemsSummary)}</td><td>₹${esc(o.totalAmount)}</td><td>${esc(o.status)}</td><td>${esc(o.orderDate)}</td></tr>`
+  ).join('') || '<tr><td colspan="6">No orders synced yet.</td></tr>';
+  document.getElementById('productsTable').innerHTML = products.map(p =>
+    `<tr><td><span class="pill">${esc(p.productCode)}</span></td><td><b>${esc(p.name)}</b><br><small>${esc(p.packSize)}</small></td><td>${esc(p.category)}</td><td>₹${esc(p.wholesalePrice)}</td><td>${esc(p.stockQuantity)}</td><td>${esc(p.status)}</td></tr>`
+  ).join('') || '<tr><td colspan="6">No products synced yet.</td></tr>';
+  document.getElementById('routesTable').innerHTML = routes.map(r =>
+    `<tr><td><span class="pill">${esc(r.id)}</span></td><td>${esc(r.name)}</td><td>${esc(r.driverName)}</td><td>${esc(r.vehicle)}</td><td>${(r.stopOrderIds || []).length}</td></tr>`
+  ).join('') || '<tr><td colspan="5">No routes synced yet.</td></tr>';
+  document.getElementById('paymentsTable').innerHTML = payments.map(p =>
+    `<tr><td><span class="pill">${esc(p.receiptCode)}</span></td><td>${esc(p.direction)}</td><td>${esc(p.partyName)}</td><td>₹${esc(p.amount)}</td><td>${esc(p.paymentMethod)}</td><td>${esc(p.paymentDate)}</td></tr>`
+  ).join('') || '<tr><td colspan="6">No payments synced yet.</td></tr>';
+  document.getElementById('billsTable').innerHTML = bills.map(b =>
+    `<tr><td><span class="pill">${esc(b.billNumber)}</span></td><td>${esc(b.supplierName)}</td><td>₹${esc(b.totalBilled)}</td><td>₹${esc(b.paidAmount)}</td><td>${esc(b.dueDate)}</td><td>${esc(b.status)}</td></tr>`
+  ).join('') || '<tr><td colspan="6">No supplier bills synced yet.</td></tr>';
+  document.getElementById('suppliersTable').innerHTML = suppliers.map(s =>
+    `<tr><td><span class="pill">${esc(s.supplierCode)}</span></td><td><b>${esc(s.name)}</b><br><small>${esc(s.category)}</small></td><td>${esc(s.contactPerson)}</td><td>${esc(s.phone)}</td><td>${esc(s.status)}</td></tr>`
+  ).join('') || '<tr><td colspan="5">No suppliers synced yet.</td></tr>';
+  document.getElementById('rawJsonView').textContent = JSON.stringify(fullSnapshot, null, 2);
 }
+
 function renderShops() {
   const q = document.getElementById('searchBox').value.trim().toLowerCase();
   const list = allShops.filter(s => !q || (s.name + s.shopCode + s.ownerName + s.phone + s.routeId).toLowerCase().includes(q));
   document.getElementById('shopsTable').innerHTML = list.map(s =>
-    `<tr><td><span class="pill">${s.shopCode}</span></td><td><b>${s.name}</b><br><small>${s.ownerName} • ${s.address} (${s.pinCode})</small></td><td>${s.phone}</td><td>${s.routeId}</td><td>${s.status} / ${s.inquiryStatus}</td></tr>`
-  ).join('') || '<tr><td colspan="5">No shops stored on laptop server yet.</td></tr>';
+    `<tr><td><span class="pill">${esc(s.shopCode)}</span></td><td><b>${esc(s.name)}</b><br><small>${esc(s.ownerName)} • ${esc(s.address)} (${esc(s.pinCode)})</small></td><td>${esc(s.phone)}</td><td>${esc(s.routeId)}</td><td>${esc(s.status)} / ${esc(s.inquiryStatus)}</td><td><button class="btn small secondary" type="button" onclick="editShop('${esc(s.id)}')">Edit</button></td></tr>`
+  ).join('') || '<tr><td colspan="6">No shops stored on laptop server yet.</td></tr>';
 }
+
+function editShop(id) {
+  const s = allShops.find(item => item.id === id);
+  if (!s) return;
+  document.getElementById('editingShopId').value = s.id || '';
+  document.getElementById('shopCode').value = s.shopCode || '';
+  document.getElementById('name').value = s.name || '';
+  document.getElementById('ownerName').value = s.ownerName || '';
+  document.getElementById('phone').value = s.phone || '';
+  document.getElementById('address').value = s.address || '';
+  document.getElementById('pinCode').value = s.pinCode || '';
+  document.getElementById('routeId').value = s.routeId || 'UNALLOCATED';
+  document.getElementById('note').value = s.note || '';
+  document.getElementById('formTitle').textContent = 'Editing ' + (s.shopCode || s.name);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function resetShopForm() {
+  document.getElementById('shopForm').reset();
+  document.getElementById('editingShopId').value = '';
+  document.getElementById('formTitle').textContent = 'Add / Update Shop';
+}
+
+async function createBackup() {
+  const res = await fetch('/api/backup', { method: 'POST' });
+  const data = await res.json();
+  if (data.ok) {
+    showToast('Saved snapshot backup: ' + data.backupFile);
+  } else {
+    showToast('Backup error: ' + (data.error || 'Unknown error'));
+  }
+}
+
+async function copyAllJson() {
+  const txt = JSON.stringify(fullSnapshot, null, 2);
+  try {
+    await navigator.clipboard.writeText(txt);
+    showToast('Copied full server JSON (' + txt.length + ' chars) to clipboard.');
+  } catch (e) {
+    showToast('Switch to Raw JSON tab or click Download JSON to copy manually.');
+  }
+}
+
 async function saveShop(e) {
   e.preventDefault();
-  const payload = {
-    id: 'laptop_' + Date.now(),
+  const existingId = document.getElementById('editingShopId').value.trim();
+  const prev = existingId ? allShops.find(item => item.id === existingId) : null;
+  const payload = Object.assign({}, prev || {}, {
+    id: existingId || ('laptop_' + Date.now()),
     shopCode: document.getElementById('shopCode').value,
     name: document.getElementById('name').value,
     ownerName: document.getElementById('ownerName').value,
@@ -476,16 +670,17 @@ async function saveShop(e) {
     pinCode: document.getElementById('pinCode').value,
     routeId: document.getElementById('routeId').value,
     note: document.getElementById('note').value,
-    status: 'active',
-    inquiryStatus: 'pending_inquiry',
+    status: (prev && prev.status) || 'active',
+    inquiryStatus: (prev && prev.inquiryStatus) || 'pending_inquiry',
     updatedAtMillis: Date.now()
-  };
+  });
   await fetch('/api/shops', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(payload)
   });
-  e.target.reset();
+  resetShopForm();
+  showToast('Saved shop changes to Laptop Server.');
   loadAll();
 }
 loadAll();
@@ -543,6 +738,9 @@ class HomelyHandler(BaseHTTPRequestHandler):
             self.wfile.write(html)
             return
 
+        if dmc_extension is not None and dmc_extension.handle_dmc_get(self, parsed, DB_PATH, DATA_DIR):
+            return
+
         if not self._check_auth():
             return
 
@@ -554,19 +752,26 @@ class HomelyHandler(BaseHTTPRequestHandler):
                 route_count = conn.execute("SELECT COUNT(*) AS c FROM routes").fetchone()["c"]
                 product_count = conn.execute("SELECT COUNT(*) AS c FROM products").fetchone()["c"]
                 payment_count = conn.execute("SELECT COUNT(*) AS c FROM payments").fetchone()["c"]
+                bill_count = conn.execute("SELECT COUNT(*) AS c FROM supplier_bills").fetchone()["c"]
+                supplier_count = conn.execute("SELECT COUNT(*) AS c FROM suppliers").fetchone()["c"]
                 urls = [f"http://{ip}:{PORT}" for ip in get_lan_ips()]
                 self._send_json(200, {
                     "ok": True,
                     "server": "Homely by Homie Laptop Server",
                     "dataDir": DATA_DIR,
+                    "backupDir": os.path.join(DATA_DIR, "backups"),
                     "urls": urls,
                     "shopCount": shop_count,
                     "orderCount": order_count,
                     "routeCount": route_count,
                     "productCount": product_count,
                     "paymentCount": payment_count,
+                    "billCount": bill_count,
+                    "supplierCount": supplier_count,
                     "timestamp": int(time.time() * 1000),
                 })
+            elif path == "/api/backup":
+                self._send_json(200, create_timestamped_backup())
             elif path == "/api/shops":
                 rows = conn.execute("SELECT * FROM shops ORDER BY updatedAtMillis DESC").fetchall()
                 self._send_json(200, rows)
@@ -589,23 +794,7 @@ class HomelyHandler(BaseHTTPRequestHandler):
                 rows = conn.execute("SELECT * FROM suppliers ORDER BY updatedAtMillis DESC").fetchall()
                 self._send_json(200, rows)
             elif path == "/api/export.json":
-                shops = conn.execute("SELECT * FROM shops ORDER BY updatedAtMillis DESC").fetchall()
-                orders = conn.execute("SELECT * FROM orders ORDER BY updatedAtMillis DESC").fetchall()
-                routes = [decode_route_row(r) for r in conn.execute("SELECT * FROM routes ORDER BY colorIndex ASC, id ASC").fetchall()]
-                products = conn.execute("SELECT * FROM products ORDER BY updatedAtMillis DESC").fetchall()
-                payments = conn.execute("SELECT * FROM payments ORDER BY updatedAtMillis DESC").fetchall()
-                supplier_bills = conn.execute("SELECT * FROM supplier_bills ORDER BY updatedAtMillis DESC").fetchall()
-                suppliers = conn.execute("SELECT * FROM suppliers ORDER BY updatedAtMillis DESC").fetchall()
-                self._send_json(200, {
-                    "dataDir": DATA_DIR,
-                    "routes": routes,
-                    "shops": shops,
-                    "orders": orders,
-                    "products": products,
-                    "payments": payments,
-                    "supplierBills": supplier_bills,
-                    "suppliers": suppliers,
-                })
+                self._send_json(200, collect_all_data_dict())
             elif path == "/api/export.csv":
                 shops = conn.execute("SELECT * FROM shops ORDER BY updatedAtMillis DESC").fetchall()
                 out = io.StringIO()
@@ -629,6 +818,13 @@ class HomelyHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         path = parsed.path
+        if dmc_extension is not None and dmc_extension.handle_dmc_post(
+            self, parsed, DB_PATH, DATA_DIR, on_snapshots_updated=write_snapshots
+        ):
+            return
+        if path == "/api/backup":
+            self._send_json(200, create_timestamped_backup())
+            return
         try:
             data = self._read_json()
         except Exception as exc:
@@ -1042,6 +1238,8 @@ def main():
     CSV_SNAPSHOT_PATH = os.path.join(DATA_DIR, "homely_shops.csv")
 
     init_db()
+    if dmc_extension is not None:
+        dmc_extension.start_auto_backup_scheduler(DB_PATH, DATA_DIR)
     server = ThreadingHTTPServer(("0.0.0.0", PORT), HomelyHandler)
     ips = get_lan_ips()
     print("=" * 64)
@@ -1050,6 +1248,7 @@ def main():
     print(f"  SQLite Database: {DB_PATH}")
     print(f"  JSON Snapshot  : {JSON_SNAPSHOT_PATH}")
     print(f"  Web Dashboard  : http://localhost:{PORT}")
+    print(f"  Data Mgmt Ctr  : http://localhost:{PORT}/dmc")
     for ip in ips:
         print(f"  Use in Phone App: http://{ip}:{PORT}")
     print("=" * 64)

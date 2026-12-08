@@ -5,10 +5,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,15 +23,17 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,18 +41,24 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +72,7 @@ import com.example.ui.components.StandardCompactSearchBar
 import com.example.ui.components.fetchCurrentDeviceLocation
 import com.example.ui.components.hasLocationPermission
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun RoutePlanScreen(
@@ -69,6 +82,10 @@ fun RoutePlanScreen(
   onUpdateShopRoute: (shopId: String, newRouteId: String, feedbackMsg: String) -> Unit,
   onBulkAssignShopsToRoute: (shopIds: List<String>, targetRouteId: String, feedbackMsg: String) -> Unit,
   onOpenSyncServers: () -> Unit = {},
+  externalLeaveTrigger: Int = 0,
+  onPendingStopOrderChanged: (Boolean) -> Unit = {},
+  onPendingLeaveResolved: () -> Unit = {},
+  onPendingLeaveCancelled: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -76,10 +93,17 @@ fun RoutePlanScreen(
 
   var selectedRouteId by rememberSaveable { mutableStateOf(RoutesCatalog.ALL) }
   var selectedShopId by rememberSaveable { mutableStateOf<String?>(null) }
+  var focusShopTrigger by remember { mutableIntStateOf(0) }
   var showPolylines by rememberSaveable { mutableStateOf(true) }
   var isFullscreenMap by rememberSaveable { mutableStateOf(false) }
-  var isDrawerExpanded by rememberSaveable { mutableStateOf(false) }
-  var activeDrawerTab by rememberSaveable { mutableStateOf(DispatchDrawerTab.ROUTES) }
+  var drawerTargetFraction by rememberSaveable { mutableFloatStateOf(DRAWER_DEFAULT_FRACTION) }
+  val drawerFractionAnim = remember { Animatable(drawerTargetFraction) }
+  var isManuallySlidingDrawer by remember { mutableStateOf(false) }
+  var dragStartDrawerFraction by remember { mutableFloatStateOf(DRAWER_DEFAULT_FRACTION) }
+  var cumulativeDrawerDragY by remember { mutableFloatStateOf(0f) }
+  val drawerScope = rememberCoroutineScope()
+  val isDrawerExpanded = drawerTargetFraction >= 0.95f
+  var activeDrawerTab by rememberSaveable { mutableStateOf(DispatchDrawerTab.SHOPS) }
   var showTopSearch by rememberSaveable { mutableStateOf(false) }
   var topSearchQuery by rememberSaveable { mutableStateOf("") }
   var checkedShopIds by remember { mutableStateOf(setOf<String>()) }
@@ -93,6 +117,52 @@ fun RoutePlanScreen(
   var showRouteModal by remember { mutableStateOf(false) }
   var routeManagingStops by remember { mutableStateOf<DeliveryRoute?>(null) }
   var editDraft by remember { mutableStateOf<MapRouteEditorDraft?>(null) }
+  var pendingStopOrdersByRouteId by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
+  var showSaveStopOrderDialog by remember { mutableStateOf(false) }
+  var pendingLocalLeaveAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+  val effectiveRoutes = remember(routes, pendingStopOrdersByRouteId) {
+    if (pendingStopOrdersByRouteId.isEmpty()) {
+      routes
+    } else {
+      routes.map { r ->
+        pendingStopOrdersByRouteId[r.id]?.let { r.copy(stopOrderIds = it) } ?: r
+      }
+    }
+  }
+
+  val commitPendingStopOrders: () -> Unit = {
+    pendingStopOrdersByRouteId.forEach { (routeId, newOrderIds) ->
+      routes.firstOrNull { it.id == routeId }?.let { route ->
+        onSaveRoute(route.copy(stopOrderIds = newOrderIds), "Saved ${route.name} stop order")
+      }
+    }
+    if (pendingStopOrdersByRouteId.isNotEmpty()) {
+      recentStatusChipText = "Stop Order Saved"
+    }
+    pendingStopOrdersByRouteId = emptyMap()
+    showSaveStopOrderDialog = false
+    val exitAction = pendingLocalLeaveAction
+    pendingLocalLeaveAction = null
+    exitAction?.invoke()
+    onPendingLeaveResolved()
+  }
+
+  val discardPendingStopOrders: () -> Unit = {
+    pendingStopOrdersByRouteId = emptyMap()
+    showSaveStopOrderDialog = false
+    recentStatusChipText = "Order Reverted"
+    val exitAction = pendingLocalLeaveAction
+    pendingLocalLeaveAction = null
+    exitAction?.invoke()
+    onPendingLeaveResolved()
+  }
+
+  val cancelSaveOrderDialogAndStay: () -> Unit = {
+    showSaveStopOrderDialog = false
+    pendingLocalLeaveAction = null
+    onPendingLeaveCancelled()
+  }
 
   val readActualGps: () -> Unit = {
     isFetchingLocation = true
@@ -150,8 +220,35 @@ fun RoutePlanScreen(
     }
   }
 
+  LaunchedEffect(pendingStopOrdersByRouteId.isNotEmpty()) {
+    onPendingStopOrderChanged(pendingStopOrdersByRouteId.isNotEmpty())
+  }
+
+  LaunchedEffect(externalLeaveTrigger) {
+    if (externalLeaveTrigger > 0 && pendingStopOrdersByRouteId.isNotEmpty()) {
+      showSaveStopOrderDialog = true
+    }
+  }
+
+  LaunchedEffect(drawerTargetFraction, isManuallySlidingDrawer) {
+    if (!isManuallySlidingDrawer && drawerFractionAnim.value != drawerTargetFraction) {
+      drawerFractionAnim.animateTo(
+        targetValue = drawerTargetFraction,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+      )
+    }
+  }
+
   BackHandler(enabled = editDraft != null) {
     editDraft = null
+  }
+
+  BackHandler(enabled = pendingStopOrdersByRouteId.isNotEmpty() && editDraft == null && !isFullscreenMap && !showSaveStopOrderDialog) {
+    showSaveStopOrderDialog = true
+  }
+
+  BackHandler(enabled = isDrawerExpanded && pendingStopOrdersByRouteId.isEmpty() && editDraft == null && !isFullscreenMap && !showSaveStopOrderDialog) {
+    drawerTargetFraction = DRAWER_DEFAULT_FRACTION
   }
 
   BackHandler(enabled = isFullscreenMap && editDraft == null) {
@@ -240,7 +337,7 @@ fun RoutePlanScreen(
     ) {
       InteractiveRouteMapViewport(
         shops = displayedShops,
-        routes = routes,
+        routes = effectiveRoutes,
         selectedRouteId = selectedRouteId,
         selectedShop = selectedShop,
         showPolylines = showPolylines,
@@ -262,7 +359,12 @@ fun RoutePlanScreen(
         onTogglePolylines = { showPolylines = !showPolylines },
         onToggleFullscreen = { isFullscreenMap = false },
         onRequestActualLocation = requestActualLocation,
-        onSelectShop = { shop -> selectedShopId = shop?.id },
+        onSelectShop = { shop ->
+          selectedShopId = shop?.id
+          if (shop != null) {
+            focusShopTrigger++
+          }
+        },
         onReassignShopRoute = { shop, targetRouteId ->
           val targetRoute = routes.firstOrNull { it.id == targetRouteId }
           val targetName = targetRoute?.name ?: "Unallocated"
@@ -297,6 +399,7 @@ fun RoutePlanScreen(
           editDraft = null
         },
         onSaveMapEdit = saveMapEditDraft,
+        focusShopTrigger = focusShopTrigger,
         modifier = Modifier.fillMaxSize(),
       )
     }
@@ -352,6 +455,28 @@ fun RoutePlanScreen(
               horizontalArrangement = Arrangement.spacedBy(4.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
+              if (pendingStopOrdersByRouteId.isNotEmpty()) {
+                Surface(
+                  color = MaterialTheme.colorScheme.primary,
+                  shape = CircleShape,
+                  shadowElevation = 2.dp,
+                  modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = commitPendingStopOrders)
+                    .testTag("route_top_save_order_button"),
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                      imageVector = Icons.Rounded.Save,
+                      contentDescription = "Save rearranged shop order",
+                      tint = MaterialTheme.colorScheme.onPrimary,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  }
+                }
+              }
+
               Surface(
                 color = if (showTopSearch) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                 shape = CircleShape,
@@ -380,7 +505,7 @@ fun RoutePlanScreen(
                   .clip(CircleShape)
                   .clickable {
                     activeDrawerTab = DispatchDrawerTab.UNALLOCATED
-                    isDrawerExpanded = true
+                    drawerTargetFraction = DRAWER_FULL_EXPANDED_FRACTION
                   }
                   .testTag("route_notifications_button"),
                 contentAlignment = Alignment.Center,
@@ -419,7 +544,14 @@ fun RoutePlanScreen(
                 modifier = Modifier
                   .size(36.dp)
                   .clip(CircleShape)
-                  .clickable(onClick = onOpenSyncServers)
+                  .clickable {
+                    if (pendingStopOrdersByRouteId.isNotEmpty()) {
+                      pendingLocalLeaveAction = onOpenSyncServers
+                      showSaveStopOrderDialog = true
+                    } else {
+                      onOpenSyncServers()
+                    }
+                  }
                   .testTag("route_profile_sync_button"),
               ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -448,93 +580,112 @@ fun RoutePlanScreen(
         }
       }
 
-      // Main Scrollable Body: Real Map Viewport + Route Dispatch Drawer
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .verticalScroll(rememberScrollState()),
+      // Split-pane Body: Map on top + Expandable / Manually Slidable Shop List Drawer below
+      BoxWithConstraints(
+        modifier = Modifier.fillMaxSize(),
       ) {
-        val mapHeight = if (isDrawerExpanded) 340.dp else 440.dp
-        InteractiveRouteMapViewport(
-          shops = displayedShops,
-          routes = routes,
-          selectedRouteId = selectedRouteId,
-          selectedShop = selectedShop,
-          showPolylines = showPolylines,
-          isFullscreen = false,
-          userLatitude = userLatitude,
-          userLongitude = userLongitude,
-          isFetchingLocation = isFetchingLocation,
-          recentStatusChipText = recentStatusChipText,
-          onSelectRouteFilter = { routeId ->
-            selectedRouteId = routeId
-            if (routeId != RoutesCatalog.ALL && selectedShop?.routeId != routeId) {
-              selectedShopId = displayedShops.firstOrNull { it.routeId == routeId }?.id
-            }
-          },
-          onCreateNewRouteClick = {
-            routeBeingEdited = null
-            showRouteModal = true
-          },
-          onTogglePolylines = { showPolylines = !showPolylines },
-          onToggleFullscreen = { isFullscreenMap = true },
-          onRequestActualLocation = requestActualLocation,
-          onSelectShop = { shop -> selectedShopId = shop?.id },
-          onReassignShopRoute = { shop, targetRouteId ->
-            val targetRoute = routes.firstOrNull { it.id == targetRouteId }
-            val targetName = targetRoute?.name ?: "Unallocated"
-            onUpdateShopRoute(shop.id, targetRouteId, "${shop.name} moved to $targetName")
-            if (targetRoute != null && shop.id !in targetRoute.stopOrderIds) {
-              val existingIds = RoutesCatalog.sortShopsByRouteSequence(
-                activeShops.filter { it.routeId == targetRoute.id },
-                targetRoute,
-              ).map { it.id }
-              onSaveRoute(
-                targetRoute.copy(stopOrderIds = (existingIds + shop.id).distinct()),
-                "${shop.name} added to $targetName",
-              )
-            }
-            recentStatusChipText = "Moved to ${targetName.substringAfter(":").trim().take(18)}"
-          },
-          onEditSelectedRouteShopsClick = routes.firstOrNull { it.id == selectedRouteId }?.let { focusedRoute ->
-            { routeManagingStops = focusedRoute }
-          },
-          editDraft = editDraft,
-          onEnterMapEditMode = enterMapEditMode,
-          onSelectEditTargetRoute = { routeId ->
-            editDraft = editDraft?.withTargetRoute(routeId)
-          },
-          onToggleShopInEditMode = { shop ->
-            editDraft = editDraft?.toggleShopSelection(shop)
-          },
-          onUndoMapEdit = {
-            editDraft = editDraft?.undoLastChange()
-          },
-          onCancelMapEdit = {
-            editDraft = null
-          },
-          onSaveMapEdit = saveMapEditDraft,
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(mapHeight),
-        )
+        val density = LocalDensity.current
+        val totalHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val activeDrawerFraction = drawerFractionAnim.value.coerceIn(DRAWER_MIN_FRACTION, DRAWER_FULL_EXPANDED_FRACTION)
+        val mapFraction = (1f - activeDrawerFraction).coerceIn(0f, 1f)
+        val mapHeight = maxHeight * mapFraction
+        val drawerHeight = maxHeight * activeDrawerFraction
 
-        AllocationDispatchDrawer(
-          shops = displayedShops,
-          routes = routes,
-          selectedRouteId = selectedRouteId,
-          activeTab = activeDrawerTab,
-          isExpanded = isDrawerExpanded,
-          checkedShopIds = checkedShopIds,
-          onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
+        Column(
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(mapHeight)
+              .clipToBounds()
+              .testTag("route_map_viewport_container"),
+          ) {
+            InteractiveRouteMapViewport(
+              shops = displayedShops,
+              routes = effectiveRoutes,
+              selectedRouteId = selectedRouteId,
+              selectedShop = selectedShop,
+              showPolylines = showPolylines,
+              isFullscreen = false,
+              userLatitude = userLatitude,
+              userLongitude = userLongitude,
+              isFetchingLocation = isFetchingLocation,
+              recentStatusChipText = recentStatusChipText,
+              onSelectRouteFilter = { routeId ->
+                selectedRouteId = routeId
+                if (routeId != RoutesCatalog.ALL && selectedShop?.routeId != routeId) {
+                  selectedShopId = null
+                }
+              },
+              onCreateNewRouteClick = {
+                routeBeingEdited = null
+                showRouteModal = true
+              },
+              onTogglePolylines = { showPolylines = !showPolylines },
+              onToggleFullscreen = { isFullscreenMap = true },
+              onRequestActualLocation = requestActualLocation,
+              onSelectShop = { shop ->
+                selectedShopId = shop?.id
+                if (shop != null) {
+                  focusShopTrigger++
+                }
+              },
+              onReassignShopRoute = { shop, targetRouteId ->
+                val targetRoute = routes.firstOrNull { it.id == targetRouteId }
+                val targetName = targetRoute?.name ?: "Unallocated"
+                onUpdateShopRoute(shop.id, targetRouteId, "${shop.name} moved to $targetName")
+                if (targetRoute != null && shop.id !in targetRoute.stopOrderIds) {
+                  val existingIds = RoutesCatalog.sortShopsByRouteSequence(
+                    activeShops.filter { it.routeId == targetRoute.id },
+                    targetRoute,
+                  ).map { it.id }
+                  onSaveRoute(
+                    targetRoute.copy(stopOrderIds = (existingIds + shop.id).distinct()),
+                    "${shop.name} added to $targetName",
+                  )
+                }
+                recentStatusChipText = "Moved to ${targetName.substringAfter(":").trim().take(18)}"
+              },
+              onEditSelectedRouteShopsClick = routes.firstOrNull { it.id == selectedRouteId }?.let { focusedRoute ->
+                { routeManagingStops = focusedRoute }
+              },
+              editDraft = editDraft,
+              onEnterMapEditMode = enterMapEditMode,
+              onSelectEditTargetRoute = { routeId ->
+                editDraft = editDraft?.withTargetRoute(routeId)
+              },
+              onToggleShopInEditMode = { shop ->
+                editDraft = editDraft?.toggleShopSelection(shop)
+              },
+              onUndoMapEdit = {
+                editDraft = editDraft?.undoLastChange()
+              },
+              onCancelMapEdit = {
+                editDraft = null
+              },
+              onSaveMapEdit = saveMapEditDraft,
+              focusShopTrigger = focusShopTrigger,
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
+
+          AllocationDispatchDrawer(
+            shops = displayedShops,
+            routes = effectiveRoutes,
+            selectedRouteId = selectedRouteId,
+            selectedShopId = selectedShopId,
+            activeTab = activeDrawerTab,
+            isExpanded = activeDrawerFraction >= 0.95f,
+            checkedShopIds = checkedShopIds,
+            onToggleExpand = {
+              drawerTargetFraction = if (drawerTargetFraction >= 0.95f) {
+                DRAWER_DEFAULT_FRACTION
+              } else {
+                DRAWER_FULL_EXPANDED_FRACTION
+              }
+            },
           onSelectTab = { activeDrawerTab = it },
-          onSelectRoute = { routeId ->
-            selectedRouteId = if (selectedRouteId == routeId) RoutesCatalog.ALL else routeId
-            if (selectedRouteId != RoutesCatalog.ALL) {
-              selectedShopId = displayedShops.firstOrNull { it.routeId == selectedRouteId }?.id
-            }
-          },
-          onClearRouteFilter = { selectedRouteId = RoutesCatalog.ALL },
           onToggleShopChecked = { shopId ->
             checkedShopIds = if (shopId in checkedShopIds) {
               checkedShopIds - shopId
@@ -543,7 +694,10 @@ fun RoutePlanScreen(
             }
           },
           onFocusShopOnMap = { shop ->
-            selectedShopId = shop.id
+            selectedShopId = if (selectedShopId == shop.id) null else shop.id
+            if (selectedShopId != null) {
+              focusShopTrigger++
+            }
           },
           onEditRoute = { route ->
             routeBeingEdited = route
@@ -571,7 +725,7 @@ fun RoutePlanScreen(
                 )
               }
               recentStatusChipText = "Auto-grouped ${unallocatedList.size} stops"
-              activeDrawerTab = DispatchDrawerTab.ROUTES
+              activeDrawerTab = DispatchDrawerTab.SHOPS
             }
           },
           onAssignShopToRoute = { shop, targetRouteId ->
@@ -612,11 +766,68 @@ fun RoutePlanScreen(
             recentStatusChipText = "Assigned ${batchIds.size} to ${targetName.substringAfter(":").trim().take(14)}"
           },
           onMoveShopStopOrder = { route, newStopOrderIds ->
-            onSaveRoute(route.copy(stopOrderIds = newStopOrderIds), "Updated ${route.name} stop order")
-            recentStatusChipText = "Stop Order Saved"
+            pendingStopOrdersByRouteId = computeUpdatedPendingStopOrders(
+              pendingStopOrders = pendingStopOrdersByRouteId,
+              savedRoutes = routes,
+              shops = activeShops,
+              routeId = route.id,
+              newOrder = newStopOrderIds,
+            )
+            if (pendingStopOrdersByRouteId.isNotEmpty()) {
+              recentStatusChipText = "Order changed • tap Save icon"
+            }
           },
-          modifier = Modifier.offset(y = (-14).dp),
+          isDragReorderEnabled = topSearchQuery.isBlank(),
+          hasPendingOrderChanges = pendingStopOrdersByRouteId.isNotEmpty(),
+          pendingOrderRouteCount = pendingStopOrdersByRouteId.size,
+          onStageShopStopOrder = { routeId, newStopOrderIds ->
+            pendingStopOrdersByRouteId = computeUpdatedPendingStopOrders(
+              pendingStopOrders = pendingStopOrdersByRouteId,
+              savedRoutes = routes,
+              shops = activeShops,
+              routeId = routeId,
+              newOrder = newStopOrderIds,
+            )
+          },
+          onDragReorderFinished = {
+            if (pendingStopOrdersByRouteId.isNotEmpty()) {
+              recentStatusChipText = "Order changed • tap Save icon"
+            }
+          },
+          onRequestSavePendingOrder = commitPendingStopOrders,
+          onSavePendingOrderNow = commitPendingStopOrders,
+          onDiscardPendingOrder = discardPendingStopOrders,
+          onVerticalDragStart = {
+            dragStartDrawerFraction = drawerFractionAnim.value
+            cumulativeDrawerDragY = 0f
+            isManuallySlidingDrawer = true
+          },
+          onVerticalDragDelta = { dragAmountY ->
+            cumulativeDrawerDragY += dragAmountY
+            val nextFraction = (dragStartDrawerFraction - (cumulativeDrawerDragY / totalHeightPx))
+              .coerceIn(DRAWER_MIN_FRACTION, DRAWER_FULL_EXPANDED_FRACTION)
+            drawerScope.launch {
+              drawerFractionAnim.snapTo(nextFraction)
+            }
+          },
+          onVerticalDragEnd = {
+            val currentFraction = drawerFractionAnim.value
+            val snapped = snapDrawerHeightFraction(
+              startFraction = dragStartDrawerFraction,
+              currentFraction = currentFraction,
+              cumulativeDragY = cumulativeDrawerDragY,
+            )
+            isManuallySlidingDrawer = false
+            drawerTargetFraction = snapped
+          },
+          onVerticalDragCancel = {
+            isManuallySlidingDrawer = false
+          },
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(drawerHeight),
         )
+        }
       }
     }
   }
@@ -662,7 +873,7 @@ fun RoutePlanScreen(
       route = targetRoute,
       allShops = activeShops,
       onDismiss = { routeManagingStops = null },
-      onApplyChanges = { toAssignIds, toUnassignIds ->
+      onApplyChanges = { toAssignIds, toUnassignIds, orderedStopIds ->
         if (toAssignIds.isNotEmpty()) {
           onBulkAssignShopsToRoute(
             toAssignIds,
@@ -677,20 +888,112 @@ fun RoutePlanScreen(
             "Updated ${targetRoute.name} stops",
           )
         }
-        if (toAssignIds.isNotEmpty() || toUnassignIds.isNotEmpty()) {
-          val retainedSorted = RoutesCatalog.sortShopsByRouteSequence(
-            activeShops.filter { it.routeId == targetRoute.id && it.id !in toUnassignIds },
-            targetRoute,
-          ).map { it.id }
-          val updatedStopOrder = (retainedSorted + toAssignIds.filter { it !in retainedSorted })
+        if (toAssignIds.isNotEmpty() || toUnassignIds.isNotEmpty() || orderedStopIds != targetRoute.stopOrderIds) {
           onSaveRoute(
-            targetRoute.copy(stopOrderIds = updatedStopOrder),
+            targetRoute.copy(stopOrderIds = orderedStopIds),
             "Updated ${targetRoute.name} stops",
           )
           recentStatusChipText = "${targetRoute.name.substringAfter(":").trim().take(14)} Updated"
         }
         routeManagingStops = null
       },
+    )
+  }
+
+  // Ask to Save Shop Order Dialog when leaving page with unsaved arrangement
+  if (showSaveStopOrderDialog && pendingStopOrdersByRouteId.isNotEmpty()) {
+    val shopById = remember(activeShops) { activeShops.associateBy { it.id } }
+    AlertDialog(
+      onDismissRequest = cancelSaveOrderDialogAndStay,
+      icon = {
+        Icon(
+          imageVector = Icons.Rounded.SwapVert,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+        )
+      },
+      title = {
+        Text(
+          text = "Save Shop Order?",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "You have unsaved changes to the shop stop order. Save them before leaving or discard to revert?",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          pendingStopOrdersByRouteId.entries.take(2).forEach { (routeId, stopIds) ->
+            val routeName = routes.firstOrNull { it.id == routeId }?.name ?: routeId
+            val previewStops = stopIds.mapIndexedNotNull { idx, id ->
+              shopById[id]?.let { "${idx + 1}. ${it.name}" }
+            }.take(4).joinToString(" → ")
+            Surface(
+              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  text = routeName,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (previewStops.isNotBlank()) {
+                  Text(
+                    text = previewStops + if (stopIds.size > 4) " …" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+            }
+          }
+          TextButton(
+            onClick = cancelSaveOrderDialogAndStay,
+            modifier = Modifier
+              .align(Alignment.End)
+              .testTag("keep_arranging_shop_order_button"),
+          ) {
+            Text("Keep Arranging")
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = commitPendingStopOrders,
+          modifier = Modifier.testTag("confirm_save_shop_order_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Save,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("Save Order")
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = discardPendingStopOrders,
+          modifier = Modifier.testTag("discard_shop_order_button"),
+        ) {
+          Text(
+            text = "Discard",
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+      },
+      modifier = Modifier.testTag("save_shop_order_dialog"),
     )
   }
 }

@@ -9,4 +9,7 @@
     <cache-path
         name="excel_exports"
         path="exports/" />
+    <files-path
+        name="dmc_backups"
+        path="B2B_TRANSPORT_BACKUPS/" />
 </paths>
