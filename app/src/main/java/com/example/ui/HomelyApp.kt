@@ -68,8 +68,8 @@ import com.example.ui.datamanagement.DmcViewModel
 import com.example.ui.screens.AddEditProductScreen
 import com.example.ui.screens.AddEditShopScreen
 import com.example.ui.screens.AddEditSupplierScreen
-import com.example.ui.screens.DummyModuleScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.OrderHistoryScreen
 import com.example.ui.screens.OrderScreen
 import com.example.ui.screens.PackingScreen
 import com.example.ui.screens.PaymentsScreen
@@ -488,6 +488,12 @@ private fun AuthenticatedAppShell(
                   },
                   activeHubName = activeHub.name,
                   onOpenHubSwitcher = { showHubSwitcher = true },
+                  packedOrderOverrides = packedOrderOverrides,
+                  stockPendingReasons = stockPendingReasons,
+                  onNavigateToOrderHistory = {
+                    currentTab = AppDestination.ORDER_HISTORY
+                    isMoreExpanded = false
+                  },
                 )
 
                 AppDestination.ROUTES -> RoutePlanScreen(
@@ -545,6 +551,10 @@ private fun AuthenticatedAppShell(
                       currentTab = AppDestination.ORDERS
                       isMoreExpanded = false
                     },
+                    onNavigateToTransport = {
+                      currentTab = AppDestination.TRANSPORT
+                      isMoreExpanded = false
+                    },
                     onShowFeedback = { msg ->
                       scope.launch { snackbarHostState.showSnackbar(msg) }
                     },
@@ -585,8 +595,20 @@ private fun AuthenticatedAppShell(
                   onMarkOrderDelivered = { orderId, shopName, podNote ->
                     viewModel.markOrderDelivered(orderId, shopName, podNote)
                   },
+                  onMarkOrderUndelivered = { orderId, shopName, reasonNote ->
+                    viewModel.markOrderUndelivered(orderId, shopName, reasonNote)
+                  },
+                  packedOrderOverrides = packedOrderOverrides,
                   onNavigateToRoutes = {
                     currentTab = AppDestination.ROUTES
+                    isMoreExpanded = false
+                  },
+                  onNavigateToPacking = {
+                    currentTab = AppDestination.PACKING
+                    isMoreExpanded = false
+                  },
+                  onNavigateToOrderHistory = {
+                    currentTab = AppDestination.ORDER_HISTORY
                     isMoreExpanded = false
                   },
                   onOpenSyncServers = {
@@ -671,7 +693,25 @@ private fun AuthenticatedAppShell(
                   onOpenHubSwitcher = { showHubSwitcher = true },
                 )
 
-                else -> DummyModuleScreen(destination = currentTab)
+                AppDestination.ORDER_HISTORY -> OrderHistoryScreen(
+                  orders = ordersList,
+                  shops = shopsList,
+                  routes = routesList,
+                  packedOrderOverrides = packedOrderOverrides,
+                  onDeleteOrderClick = { order ->
+                    viewModel.deleteOrder(order)
+                  },
+                  onNavigateToOrders = {
+                    currentTab = AppDestination.ORDERS
+                    isMoreExpanded = false
+                  },
+                  pendingQueueCount = pendingUploadCount,
+                  onOpenSyncServers = {
+                    navController.navigate(ROUTE_SYNC_SERVERS)
+                  },
+                  activeHubName = activeHub.name,
+                  onOpenHubSwitcher = { showHubSwitcher = true },
+                )
               }
             }
           }

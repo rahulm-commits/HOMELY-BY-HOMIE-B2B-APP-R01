@@ -1757,8 +1757,8 @@ class SyncCoordinatorRepository(
       }.getOrNull()
       ?: return Result.failure(IllegalStateException("Order not found"))
 
-    if (baseOrder.status == OrderStatus.DELIVERED || baseOrder.status == OrderStatus.REJECTED) {
-      return Result.failure(IllegalStateException("Delivered or rejected orders cannot be edited."))
+    if (OrderStatus.isTerminal(baseOrder.status)) {
+      return Result.failure(IllegalStateException("Delivered or undelivered orders cannot be edited."))
     }
 
     val deltas = OrderStockDeltaHelper.computeDeltaBetweenOrders(baseOrder.itemsSummary, validItems)
@@ -1852,8 +1852,7 @@ class SyncCoordinatorRepository(
       }.getOrNull()
 
     val shouldRestoreStock = baseOrder != null &&
-      baseOrder.status != OrderStatus.REJECTED &&
-      baseOrder.status != OrderStatus.DELIVERED
+      OrderStatus.isActiveDispatch(baseOrder.status)
 
     val targetId = baseOrder?.id?.takeIf { it.isNotBlank() } ?: orderId
     val targetCode = baseOrder?.orderCode.orEmpty().ifBlank { targetId }
@@ -3627,7 +3626,7 @@ class SyncCoordinatorRepository(
         val targetShopId = canonicalCloudId(entity.shopId)
         val res: Result<Any> = when {
           entity.pendingDelete -> cloud.deleteOrder(targetOrderId)
-          entity.isUpdate && (entity.status == OrderStatus.DELIVERED || entity.status == OrderStatus.REJECTED) ->
+          entity.isUpdate && OrderStatus.isTerminal(entity.status) ->
             cloud.updateOrderStatus(targetOrderId, entity.status, entity.note)
           entity.isUpdate ->
             cloud.updateOrderDetails(
@@ -3684,7 +3683,7 @@ class SyncCoordinatorRepository(
             val existing = cloud.fetchOrdersOnce(currentUserId).getOrNull()
               ?.firstOrNull { it.id == targetOrderId || it.orderCode == entity.orderCode }
             if (existing != null) {
-              if (existing.status == OrderStatus.DELIVERED || existing.status == OrderStatus.REJECTED || !entity.isUpdate) {
+              if (OrderStatus.isTerminal(existing.status) || !entity.isUpdate) {
                 globalOk = true
                 recovered = true
               }

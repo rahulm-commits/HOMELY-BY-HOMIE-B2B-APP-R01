@@ -203,8 +203,8 @@ fun buildPackingSnapshot(
     }
   }
 
-  // Exclude rejected orders from dispatch & packing load
-  val activeOrders = orders.filter { it.status != OrderStatus.REJECTED }
+  // Exclude delivered and undelivered/rejected orders from packing & printing load
+  val activeOrders = orders.filter { OrderStatus.isActiveDispatch(it.status) }
 
   val unassignedAllOrders = activeOrders.filter { ord ->
     val effectiveRouteId = ord.routeId.ifBlank { shopMap[ord.shopId]?.routeId.orEmpty() }
@@ -294,8 +294,7 @@ fun buildPackingSnapshot(
     val order = seed.order
     val packOrderNumber = idx + 1
     val parsedItems = parseOrderLineItems(order.itemsSummary, catalogProducts)
-    val defaultPacked = order.status == OrderStatus.DELIVERED
-    val isPacked = packedOrderOverrides[order.id] ?: defaultPacked
+    val isPacked = packedOrderOverrides[order.id] == true
     val stockReason = if (isPacked) "" else stockPendingReasons[order.id].orEmpty().trim()
     val isStockPending = !isPacked && stockReason.isNotEmpty()
     SlipDraft(
@@ -393,11 +392,7 @@ fun buildPackingSnapshot(
     .sortedBy { catalogOrder[it.productCode.uppercase()] ?: 999 }
     .map { acc ->
       val stockQty = warehouseStockByCode[acc.productCode.uppercase()] ?: 0
-      val defaultLoaded = when {
-        routeFilteredOrders.all { it.status == OrderStatus.DELIVERED } -> acc.orderedPacks
-        stockQty > 0 -> min(acc.orderedPacks, stockQty)
-        else -> 0
-      }
+      val defaultLoaded = if (stockQty > 0) min(acc.orderedPacks, stockQty) else 0
       val loaded = (loadedOverrides[acc.productCode] ?: defaultLoaded).coerceAtLeast(0)
       PackingSkuLine(
         productCode = acc.productCode,

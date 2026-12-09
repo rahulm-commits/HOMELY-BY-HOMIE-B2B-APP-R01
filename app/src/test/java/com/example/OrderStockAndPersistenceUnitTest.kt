@@ -2,10 +2,13 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.HomelyDatabase
@@ -394,10 +397,15 @@ class OrderStockAndPersistenceUnitTest {
     composeTestRule.onNodeWithTag("order_tab_confirmed_orders").performClick()
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithText("Cancelled").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("order_main_list")
+      .performScrollToNode(hasText("Undelivered"))
+    composeTestRule.onNodeWithText("Undelivered").assertIsDisplayed()
     assertEquals(0, composeTestRule.onAllNodes(androidx.compose.ui.test.hasTestTag("cancel_order_ORD-7701")).fetchSemanticsNodes().size)
     assertEquals(0, composeTestRule.onAllNodes(androidx.compose.ui.test.hasTestTag("cancel_order_ORD-7702")).fetchSemanticsNodes().size)
 
+    composeTestRule.onNodeWithTag("order_main_list")
+      .performScrollToIndex(0)
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("delete_order_ORD-7701").assertIsDisplayed().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithText("Delete Order?").assertIsDisplayed()

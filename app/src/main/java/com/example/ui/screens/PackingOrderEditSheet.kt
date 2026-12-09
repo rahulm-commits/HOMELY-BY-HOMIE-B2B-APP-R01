@@ -97,8 +97,7 @@ fun QuickEditPackingOrderSheet(
   onOpenFullEditor: (() -> Unit)? = null,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  val isOrderEditable = slip.order.status != OrderStatus.DELIVERED &&
-    slip.order.status != OrderStatus.REJECTED
+  val isOrderEditable = OrderStatus.isActiveDispatch(slip.order.status)
   val canMarkComplete = !slip.isSequenceLocked
   val canMarkStockHold = !slip.isPacked && (slip.isNextInSequence || slip.isStockPending)
 

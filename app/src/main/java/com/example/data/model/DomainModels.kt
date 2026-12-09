@@ -881,7 +881,7 @@ object PaymentLedgerHelper {
       .map { shop ->
         val shopOrders = orders
           .filter { ord ->
-            ord.status != OrderStatus.REJECTED &&
+            !OrderStatus.isUndelivered(ord.status) &&
               (ord.shopId == shop.id || (shop.shopCode.isNotBlank() && ord.shopCode == shop.shopCode))
           }
           .sortedBy { it.orderDate }
@@ -914,11 +914,11 @@ object PaymentLedgerHelper {
             remainingCredit = 0.0
             unpaidList.add(ord)
             val ageDays = daysBetweenIsoDate(ord.orderDate, todayMillis)
-            val isDeliveredOverdue = ord.status == OrderStatus.DELIVERED && ageDays >= 1
+            val isDeliveredOverdue = OrderStatus.isDelivered(ord.status) && ageDays >= 1
             val isAgedOverdue = ageDays >= 3
             if (isDeliveredOverdue || isAgedOverdue) {
               overdueSum += unpaidPart
-              val overdueDays = if (ord.status == OrderStatus.DELIVERED) ageDays.coerceAtLeast(1) else (ageDays - 2).coerceAtLeast(1)
+              val overdueDays = if (OrderStatus.isDelivered(ord.status)) ageDays.coerceAtLeast(1) else (ageDays - 2).coerceAtLeast(1)
               if (overdueDays > maxOverdueDays) maxOverdueDays = overdueDays
             }
           }

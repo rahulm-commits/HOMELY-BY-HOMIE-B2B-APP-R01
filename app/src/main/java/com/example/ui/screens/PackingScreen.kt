@@ -157,6 +157,7 @@ fun PackingScreen(
   activeHubId: String = HubCatalog.DEFAULT_HUB_ID,
   activeHubName: String = HubCatalog.DEFAULT_HUB_NAME,
   onOpenHubSwitcher: () -> Unit = {},
+  onNavigateToTransport: (() -> Unit)? = null,
   pendingQueueCount: Int = 0,
   modifier: Modifier = Modifier,
 ) {
@@ -331,53 +332,69 @@ fun PackingScreen(
   }
 
   val triggerExcelExport: (preferOpenViewer: Boolean) -> Unit = { preferViewer ->
-    exportPackingExcel(
-      context = context,
-      snapshot = snapshot,
-      selectedRouteId = selectedRouteId,
-      preferOpenViewer = preferViewer,
-    ).onSuccess { file ->
-      onShowFeedback("Driver Excel ready: ${file.name}")
-    }.onFailure { err ->
-      onShowFeedback("Excel export failed: ${err.message ?: "error"}")
+    if (snapshot.shopSlips.isEmpty()) {
+      onShowFeedback("No active orders in Packing to export")
+    } else {
+      exportPackingExcel(
+        context = context,
+        snapshot = snapshot,
+        selectedRouteId = selectedRouteId,
+        preferOpenViewer = preferViewer,
+      ).onSuccess { file ->
+        onShowFeedback("Driver Excel ready: ${file.name}")
+      }.onFailure { err ->
+        onShowFeedback("Excel export failed: ${err.message ?: "error"}")
+      }
     }
   }
 
   val triggerWordExport: (preferOpenViewer: Boolean) -> Unit = { preferViewer ->
-    exportPackingWord(
-      context = context,
-      snapshot = snapshot,
-      selectedRouteId = selectedRouteId,
-      preferOpenViewer = preferViewer,
-    ).onSuccess { file ->
-      onShowFeedback("Word shop labels ready: ${file.name}")
-    }.onFailure { err ->
-      onShowFeedback("Word export failed: ${err.message ?: "error"}")
+    if (snapshot.shopSlips.isEmpty()) {
+      onShowFeedback("No active orders in Packing to export")
+    } else {
+      exportPackingWord(
+        context = context,
+        snapshot = snapshot,
+        selectedRouteId = selectedRouteId,
+        preferOpenViewer = preferViewer,
+      ).onSuccess { file ->
+        onShowFeedback("Word shop labels ready: ${file.name}")
+      }.onFailure { err ->
+        onShowFeedback("Word export failed: ${err.message ?: "error"}")
+      }
     }
   }
 
   val triggerNetworkPrintShopLabels: () -> Unit = {
-    val html = buildShopPackageLabelsPrintHtml(snapshot, selectedRouteId)
-    val jobName = "Homely_Shop_Labels_${snapshot.selectedRoute?.id ?: selectedRouteId}"
-    printHtmlViaAndroidPrintManager(context, jobName, html, landscape = false)
-      .onSuccess {
-        onShowFeedback("Opening network printer for ${snapshot.shopSlips.size} shop label(s)")
-      }
-      .onFailure { err ->
-        onShowFeedback("Print unavailable: ${err.message ?: "error"}")
-      }
+    if (snapshot.shopSlips.isEmpty()) {
+      onShowFeedback("No active orders in Packing to print")
+    } else {
+      val html = buildShopPackageLabelsPrintHtml(snapshot, selectedRouteId)
+      val jobName = "Homely_Shop_Labels_${snapshot.selectedRoute?.id ?: selectedRouteId}"
+      printHtmlViaAndroidPrintManager(context, jobName, html, landscape = false)
+        .onSuccess {
+          onShowFeedback("Opening network printer for ${snapshot.shopSlips.size} shop label(s)")
+        }
+        .onFailure { err ->
+          onShowFeedback("Print unavailable: ${err.message ?: "error"}")
+        }
+    }
   }
 
   val triggerNetworkPrintDriverManifest: () -> Unit = {
-    val html = buildDriverManifestPrintHtml(snapshot, selectedRouteId)
-    val jobName = "Homely_Driver_Manifest_${snapshot.selectedRoute?.id ?: selectedRouteId}"
-    printHtmlViaAndroidPrintManager(context, jobName, html, landscape = true)
-      .onSuccess {
-        onShowFeedback("Opening network printer for Driver Delivery Sheet")
-      }
-      .onFailure { err ->
-        onShowFeedback("Print unavailable: ${err.message ?: "error"}")
-      }
+    if (snapshot.shopSlips.isEmpty()) {
+      onShowFeedback("No active orders in Packing to print")
+    } else {
+      val html = buildDriverManifestPrintHtml(snapshot, selectedRouteId)
+      val jobName = "Homely_Driver_Manifest_${snapshot.selectedRoute?.id ?: selectedRouteId}"
+      printHtmlViaAndroidPrintManager(context, jobName, html, landscape = true)
+        .onSuccess {
+          onShowFeedback("Opening network printer for Driver Delivery Sheet")
+        }
+        .onFailure { err ->
+          onShowFeedback("Print unavailable: ${err.message ?: "error"}")
+        }
+    }
   }
 
   Column(
@@ -729,6 +746,7 @@ fun PackingScreen(
               hasOrders = snapshot.routeFilteredOrders.isNotEmpty(),
               allPendingComplete = allPendingComplete,
               onNavigateToOrders = onNavigateToOrders,
+              onNavigateToTransport = if (allPendingComplete) onNavigateToTransport else null,
               onClearFilters = if (searchQuery.isNotBlank() || statusFilter != PackingStatusFilter.ALL) {
                 {
                   searchQuery = ""
@@ -1166,8 +1184,7 @@ private fun SimpleShopPackingOrderCard(
 ) {
   val totalUnits = slip.items.sumOf { it.quantity }.takeIf { it > 0 } ?: slip.order.itemCount
   val routeNameShort = slip.route?.name?.substringBefore(":") ?: "Unassigned"
-  val isEditable = slip.order.status != OrderStatus.DELIVERED &&
-    slip.order.status != OrderStatus.REJECTED
+  val isEditable = OrderStatus.isActiveDispatch(slip.order.status)
 
   Card(
     shape = RoundedCornerShape(14.dp),
@@ -2165,6 +2182,7 @@ private fun EmptyPackingStateCard(
   hasOrders: Boolean,
   allPendingComplete: Boolean = false,
   onNavigateToOrders: () -> Unit,
+  onNavigateToTransport: (() -> Unit)? = null,
   onClearFilters: (() -> Unit)? = null,
   clearButtonLabel: String = "Reset Filters",
 ) {
@@ -2205,7 +2223,7 @@ private fun EmptyPackingStateCard(
         text = when {
           allPendingComplete -> "All pending orders are packed"
           hasOrders -> "No shop orders match your filter"
-          else -> "No orders queued on this route"
+          else -> "No pending packing orders"
         },
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
@@ -2214,9 +2232,9 @@ private fun EmptyPackingStateCard(
       )
       Text(
         text = if (allPendingComplete) {
-          "Switch to Packed to review or reprint completed shop slips, or add new orders."
+          "Ready for Transport! Switch to Packed to reprint slips or open Transport for dispatch."
         } else {
-          "Select another route above or confirm shop orders to populate packing quantities."
+          "New confirmed orders appear here for packing. Completed and undelivered orders move to Order History."
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2224,7 +2242,15 @@ private fun EmptyPackingStateCard(
       )
       Spacer(modifier = Modifier.height(4.dp))
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (onClearFilters != null) {
+        if (onNavigateToTransport != null && allPendingComplete) {
+          Button(
+            onClick = onNavigateToTransport,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.testTag("packing_open_transport_button"),
+          ) {
+            Text("Open Transport")
+          }
+        } else if (onClearFilters != null) {
           Button(onClick = onClearFilters, shape = RoundedCornerShape(10.dp)) {
             Text(clearButtonLabel)
           }

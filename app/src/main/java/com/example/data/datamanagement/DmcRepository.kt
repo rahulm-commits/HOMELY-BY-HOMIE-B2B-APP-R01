@@ -129,7 +129,7 @@ class DmcRepository(
       .distinctBy { it.lowercase() }
       .size
     val bookingsCount = snapshot.orders.count {
-      it.status == OrderStatus.PENDING || it.status == OrderStatus.CONFIRMED
+      OrderStatus.isActiveDispatch(it.status)
     }
     val verifiedBackups = backups.filter { it.verificationStatus == DmcVerificationStatus.VERIFIED }
     val lastVerified = verifiedBackups.maxByOrNull { it.createdAtMillis }

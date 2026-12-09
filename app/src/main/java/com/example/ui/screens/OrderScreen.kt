@@ -87,6 +87,7 @@ import com.example.data.model.OrderStatus
 import com.example.data.model.RoutesCatalog
 import com.example.data.model.Shop
 import com.example.data.model.ShopStatus
+import com.example.ui.components.HomelyHeaderIconButton
 import com.example.ui.components.HomelyModuleTopBar
 import com.example.ui.components.StandardCompactSearchBar
 import com.example.ui.components.StandardEmptyStateCard
@@ -121,6 +122,9 @@ fun OrderScreen(
   onOpenSyncServers: () -> Unit = {},
   activeHubName: String = HubCatalog.DEFAULT_HUB_NAME,
   onOpenHubSwitcher: () -> Unit = {},
+  packedOrderOverrides: Map<String, Boolean> = emptyMap(),
+  stockPendingReasons: Map<String, String> = emptyMap(),
+  onNavigateToOrderHistory: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -169,11 +173,15 @@ fun OrderScreen(
   val totalRemainingOnAll = remember(activeShops) {
     activeShops.count { it.inquiryStatus == InquiryStatus.PENDING_INQUIRY }
   }
+  val settledOrdersCount = remember(orders) {
+    orders.count { OrderStatus.isTerminal(it.status) }
+  }
 
   LazyColumn(
     modifier = modifier
       .fillMaxSize()
-      .background(MaterialTheme.colorScheme.background),
+      .background(MaterialTheme.colorScheme.background)
+      .testTag("order_main_list"),
     contentPadding = PaddingValues(bottom = 14.dp),
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
@@ -189,6 +197,16 @@ fun OrderScreen(
         syncTestTag = "order_sync_button",
         pendingSyncCount = pendingQueueCount,
         showBottomDivider = false,
+        extraActions = {
+          HomelyHeaderIconButton(
+            icon = Icons.Rounded.History,
+            contentDescription = "Open Order History",
+            onClick = onNavigateToOrderHistory,
+            badgeCount = settledOrdersCount,
+            badgeColor = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag("order_open_history_button"),
+          )
+        },
       ) {
         StandardRouteDropdown(
           selectedRoute = selectedRoute,
@@ -263,6 +281,8 @@ fun OrderScreen(
       OrderSectionTab.CONFIRMED_ORDERS -> {
         confirmedOrdersListItems(
           orders = filteredOrders,
+          packedOrderOverrides = packedOrderOverrides,
+          stockPendingReasons = stockPendingReasons,
           onEditOrder = onEditOrderClick,
           onRequestDeleteOrder = { orderPendingDelete = it },
         )
@@ -840,6 +860,8 @@ private fun PendingInquiryShopCard(
 
 private fun LazyListScope.confirmedOrdersListItems(
   orders: List<OrderRecord>,
+  packedOrderOverrides: Map<String, Boolean>,
+  stockPendingReasons: Map<String, String>,
   onEditOrder: (OrderRecord) -> Unit,
   onRequestDeleteOrder: (OrderRecord) -> Unit,
 ) {
@@ -863,7 +885,7 @@ private fun LazyListScope.confirmedOrdersListItems(
       key = { it.id.ifBlank { it.orderCode } },
       contentType = { "confirmed_order_card" },
     ) { order ->
-      val canEditOrder = order.status != OrderStatus.DELIVERED && order.status != OrderStatus.REJECTED
+      val canEditOrder = !OrderStatus.isTerminal(order.status)
       Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -964,22 +986,22 @@ private fun LazyListScope.confirmedOrdersListItems(
                 modifier = Modifier.weight(1f),
               )
               Spacer(modifier = Modifier.width(8.dp))
-              val (badgeBg, badgeFg, badgeIcon, badgeLabel) = when (order.status) {
-                OrderStatus.REJECTED -> Triple(
+              val (badgeBg, badgeFg, badgeIcon, badgeLabel) = when {
+                OrderStatus.isUndelivered(order.status) -> Triple(
                   MaterialTheme.colorScheme.errorContainer,
                   MaterialTheme.colorScheme.error,
                   Icons.Rounded.Cancel,
-                ) to "Cancelled"
-                OrderStatus.PENDING -> Triple(
+                ) to OrderStatus.displayLabel(order.status)
+                order.status == OrderStatus.PENDING -> Triple(
                   MaterialTheme.semanticColors.warningContainer,
                   MaterialTheme.semanticColors.warning,
                   Icons.Rounded.Schedule,
-                ) to "Pending"
+                ) to OrderStatus.displayLabel(order.status)
                 else -> Triple(
                   MaterialTheme.semanticColors.successContainer,
                   MaterialTheme.semanticColors.success,
                   Icons.Rounded.CheckCircle,
-                ) to order.status.replaceFirstChar { it.uppercase() }
+                ) to OrderStatus.displayLabel(order.status)
               }.let { (triple, label) ->
                 OrderBadgeStyle(triple.first, triple.second, triple.third, label)
               }
@@ -1006,6 +1028,39 @@ private fun LazyListScope.confirmedOrdersListItems(
                     color = badgeFg,
                   )
                 }
+              }
+            }
+            if (OrderStatus.isActiveDispatch(order.status)) {
+              val isPacked = packedOrderOverrides[order.id] == true
+              val hasStockHold = stockPendingReasons.containsKey(order.id)
+              val stageLabel = when {
+                hasStockHold -> "Stock Hold • ${stockPendingReasons[order.id].orEmpty()}"
+                isPacked -> "Packed • Ready in Transport"
+                else -> "Awaiting Packing"
+              }
+              val stageBg = when {
+                hasStockHold -> MaterialTheme.semanticColors.warningContainer
+                isPacked -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+              }
+              val stageFg = when {
+                hasStockHold -> MaterialTheme.semanticColors.warning
+                isPacked -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+              }
+              Surface(
+                color = stageBg,
+                shape = RoundedCornerShape(6.dp),
+              ) {
+                Text(
+                  text = stageLabel,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = stageFg,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                )
               }
             }
             Row(

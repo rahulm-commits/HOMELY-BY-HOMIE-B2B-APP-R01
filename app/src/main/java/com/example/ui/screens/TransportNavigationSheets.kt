@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,8 +23,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
+import androidx.compose.material.icons.automirrored.rounded.AssignmentReturn
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -69,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.DeliveryRoute
 import com.example.data.model.Shop
 import com.example.data.model.ShopStatus
+import com.example.data.model.UndeliveredReasonsCatalog
 import com.example.data.remote.NavigationRouteResult
 import com.example.ui.components.NavigationMapPin
 import com.example.ui.components.RealOsmMapView
@@ -282,6 +287,7 @@ fun TurnByTurnDirectionsSheet(
   onLaunchExternalMaps: () -> Unit,
   onMarkActiveDelivered: () -> Unit,
   onConfirmArrived: () -> Unit = {},
+  onMarkActiveUndelivered: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -501,6 +507,21 @@ fun TurnByTurnDirectionsSheet(
           }
         }
       }
+
+      if (activeStop != null && activeStop.activeOrders.isNotEmpty()) {
+        OutlinedButton(
+          onClick = onMarkActiveUndelivered,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("directions_mark_undelivered_button"),
+        ) {
+          Icon(Icons.AutoMirrored.Rounded.AssignmentReturn, contentDescription = null, modifier = Modifier.size(17.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("Shop Closed / Mark Undelivered")
+        }
+      }
     }
   }
 }
@@ -676,6 +697,172 @@ fun DeliveryPodDialog(
   }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun MarkUndeliveredBottomSheet(
+  stop: TransportStopItem,
+  onConfirmUndelivered: (reasonNote: String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var selectedReason by remember(stop.shop.id) { mutableStateOf(UndeliveredReasonsCatalog.options.first()) }
+  var extraNote by remember(stop.shop.id) { mutableStateOf("") }
+  var isSubmitting by remember(stop.shop.id) { mutableStateOf(false) }
+
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    containerColor = MaterialTheme.colorScheme.surface,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp)
+        .padding(bottom = 24.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+      ) {
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Surface(
+            color = MaterialTheme.colorScheme.errorContainer,
+            shape = RoundedCornerShape(999.dp),
+          ) {
+            Text(
+              text = "Sequential Stop ${stop.formattedStopNum} • Return / Undelivered",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.error,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+          }
+          Text(
+            text = "Mark Stop ${stop.formattedStopNum} Undelivered",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = "${stop.shop.name} (${stop.shop.shopCode})",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Box(
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(36.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onDismiss),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = "Close undelivered reason sheet",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+
+      if (stop.totalAmountToCollect > 0.0) {
+        Text(
+          text = "${stop.activeOrders.size} Order(s) • ${stop.totalPacks} packs • ${formatInr(stop.totalAmountToCollect)}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+
+      HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+      Text(
+        text = "Select Undelivered Reason",
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+
+      FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        UndeliveredReasonsCatalog.options.forEachIndexed { idx, option ->
+          StandardFilterChip(
+            label = option,
+            selected = selectedReason == option,
+            onClick = { selectedReason = option },
+            modifier = Modifier.testTag("undelivered_reason_chip_$idx"),
+          )
+        }
+      }
+
+      OutlinedTextField(
+        value = extraNote,
+        onValueChange = { extraNote = it },
+        label = { Text("Remarks (optional)") },
+        placeholder = { Text("e.g., Shutter locked at 9:30 AM, retry tomorrow") },
+        singleLine = true,
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("undelivered_note_input"),
+      )
+
+      Surface(
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(
+          text = "Inventory stock will be restored automatically, removed from Packing & Print sheets, and archived in Order History.",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(10.dp),
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        OutlinedButton(
+          onClick = onDismiss,
+          modifier = Modifier.weight(1f),
+        ) {
+          Text("Cancel")
+        }
+        Button(
+          onClick = {
+            if (!isSubmitting) {
+              isSubmitting = true
+              val formatted = UndeliveredReasonsCatalog.formatUndeliveredNote(selectedReason, extraNote)
+              onConfirmUndelivered(formatted)
+            }
+          },
+          enabled = !isSubmitting,
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+          modifier = Modifier
+            .weight(1.4f)
+            .testTag("confirm_mark_undelivered_button"),
+        ) {
+          Icon(Icons.AutoMirrored.Rounded.AssignmentReturn, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("Confirm Undelivered")
+        }
+      }
+    }
+  }
+}
+
 @Composable
 fun FullscreenNavigationOverlay(
   planState: TransportRoutePlanState,
@@ -700,6 +887,7 @@ fun FullscreenNavigationOverlay(
   onFocusPin: (String) -> Unit = onPinSelected,
   onOpenStopExternalMapsClick: ((TransportStopItem?) -> Unit)? = null,
   onConfirmArrivedClick: () -> Unit = {},
+  onMarkActiveUndeliveredClick: () -> Unit = {},
   isRedirectingToNextStop: Boolean = false,
   defaultHubLatitude: Double? = null,
   defaultHubLongitude: Double? = null,
@@ -1070,12 +1258,14 @@ fun FullscreenNavigationOverlay(
               val chipBg = when {
                 isFocused && stop.isActiveTarget -> spec?.primary ?: MaterialTheme.colorScheme.primary
                 isFocused -> MaterialTheme.colorScheme.secondary
+                stop.isUndelivered -> MaterialTheme.colorScheme.errorContainer
                 stop.isCompleted -> MaterialTheme.semanticColors.successContainer
                 stop.isActiveTarget -> spec?.primary?.copy(alpha = 0.14f) ?: MaterialTheme.colorScheme.primaryContainer
                 else -> MaterialTheme.colorScheme.surfaceVariant
               }
               val chipContent = when {
                 isFocused -> Color.White
+                stop.isUndelivered -> MaterialTheme.colorScheme.error
                 stop.isCompleted -> MaterialTheme.semanticColors.success
                 stop.isActiveTarget -> spec?.primary ?: MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.onSurface
@@ -1351,6 +1541,21 @@ fun FullscreenNavigationOverlay(
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
+              }
+            }
+            if (focusedStop.activeOrders.isNotEmpty()) {
+              OutlinedButton(
+                onClick = onMarkActiveUndeliveredClick,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("fullscreen_mark_undelivered_button"),
+              ) {
+                Icon(Icons.AutoMirrored.Rounded.AssignmentReturn, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Shop Closed / Mark Undelivered", fontWeight = FontWeight.SemiBold)
               }
             }
           } else {

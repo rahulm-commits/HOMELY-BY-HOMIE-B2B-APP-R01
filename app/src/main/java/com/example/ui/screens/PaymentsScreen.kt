@@ -249,7 +249,7 @@ fun PaymentsScreen(
   val supplierAgingBuckets = remember(supplierBills) { PaymentLedgerHelper.computeSupplierAgingBuckets(supplierBills) }
 
   val nonRejectedOrderCountsByShopKey = remember(shops, orders) {
-    val activeOrders = orders.filter { it.status != OrderStatus.REJECTED }
+    val activeOrders = orders.filter { !OrderStatus.isUndelivered(it.status) }
     val countsByShopId = HashMap<String, Int>(shops.size)
     for (shop in shops) {
       val c = activeOrders.count { ord ->
@@ -727,7 +727,7 @@ fun PaymentsScreen(
   detailShopLedger?.let { ledger ->
     val liveLedger = allShopLedgers.firstOrNull { it.shop.id == ledger.shop.id } ?: ledger
     val shopOrders = orders.filter { ord ->
-      ord.status != OrderStatus.REJECTED &&
+      !OrderStatus.isUndelivered(ord.status) &&
         (ord.shopId == liveLedger.shop.id || (liveLedger.shop.shopCode.isNotBlank() && ord.shopCode == liveLedger.shop.shopCode))
     }.sortedByDescending { it.orderDate }
     val shopPays = collectPayments.filter { pay ->

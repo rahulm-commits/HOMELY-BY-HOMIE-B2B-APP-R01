@@ -1308,7 +1308,7 @@ private fun DashboardQuadGrid(
           ) {
             MiniOrderStat("Pend", metrics.pendingOrders, MaterialTheme.semanticColors.warning, MaterialTheme.semanticColors.warningContainer, Modifier.weight(1f))
             MiniOrderStat("Deliv", metrics.deliveredOrders, MaterialTheme.semanticColors.success, MaterialTheme.semanticColors.successContainer, Modifier.weight(1f))
-            MiniOrderStat("Rej", metrics.rejectedOrders, MaterialTheme.semanticColors.danger, MaterialTheme.semanticColors.dangerContainer, Modifier.weight(1f))
+            MiniOrderStat("Undel", metrics.rejectedOrders, MaterialTheme.semanticColors.danger, MaterialTheme.semanticColors.dangerContainer, Modifier.weight(1f))
           }
         }
       }
@@ -1546,11 +1546,11 @@ private fun computePeriodMetrics(
     ReportPeriod.TODAY -> {
       val todayOrders = orders.filter { it.orderDate == todayStr }
       PeriodDashboardMetrics(
-        totalSales = todayOrders.filter { it.status != OrderStatus.REJECTED }.sumOf { it.totalAmount },
+        totalSales = todayOrders.filter { !OrderStatus.isUndelivered(it.status) }.sumOf { it.totalAmount },
         totalOrders = todayOrders.size,
-        pendingOrders = todayOrders.count { it.status == OrderStatus.PENDING || it.status == OrderStatus.CONFIRMED },
-        deliveredOrders = todayOrders.count { it.status == OrderStatus.DELIVERED },
-        rejectedOrders = todayOrders.count { it.status == OrderStatus.REJECTED },
+        pendingOrders = todayOrders.count { OrderStatus.isActiveDispatch(it.status) },
+        deliveredOrders = todayOrders.count { OrderStatus.isDelivered(it.status) },
+        rejectedOrders = todayOrders.count { OrderStatus.isUndelivered(it.status) },
         toCollectAmount = baseCollectAmt,
         toCollectShops = baseCollectCount,
         toSuppliersAmount = baseSupplierAmt,
@@ -1559,14 +1559,14 @@ private fun computePeriodMetrics(
     }
     ReportPeriod.YESTERDAY -> {
       val yOrders = orders.filter { it.orderDate == yesterdayStr }
-      val ySalesRaw = yOrders.filter { it.status != OrderStatus.REJECTED }.sumOf { it.totalAmount }
-      val yDeliveredRaw = yOrders.count { it.status == OrderStatus.DELIVERED }
+      val ySalesRaw = yOrders.filter { !OrderStatus.isUndelivered(it.status) }.sumOf { it.totalAmount }
+      val yDeliveredRaw = yOrders.count { OrderStatus.isDelivered(it.status) }
       PeriodDashboardMetrics(
         totalSales = if (isDefaultHub) ySalesRaw.coerceAtLeast(12400.0) else ySalesRaw,
         totalOrders = if (isDefaultHub) yOrders.size.coerceAtLeast(1) else yOrders.size,
-        pendingOrders = yOrders.count { it.status == OrderStatus.PENDING },
+        pendingOrders = yOrders.count { OrderStatus.isActiveDispatch(it.status) },
         deliveredOrders = if (isDefaultHub) yDeliveredRaw.coerceAtLeast(1) else yDeliveredRaw,
-        rejectedOrders = yOrders.count { it.status == OrderStatus.REJECTED },
+        rejectedOrders = yOrders.count { OrderStatus.isUndelivered(it.status) },
         toCollectAmount = if (isDefaultHub) (baseCollectAmt * 0.85) else baseCollectAmt,
         toCollectShops = if (isDefaultHub) (baseCollectCount - 1).coerceAtLeast(if (baseCollectCount > 0) 1 else 0) else baseCollectCount,
         toSuppliersAmount = baseSupplierAmt,
@@ -1575,11 +1575,11 @@ private fun computePeriodMetrics(
     }
     ReportPeriod.WEEK -> {
       PeriodDashboardMetrics(
-        totalSales = orders.filter { it.status != OrderStatus.REJECTED }.sumOf { it.totalAmount } + if (isDefaultHub) 54200.0 else 0.0,
+        totalSales = orders.filter { !OrderStatus.isUndelivered(it.status) }.sumOf { it.totalAmount } + if (isDefaultHub) 54200.0 else 0.0,
         totalOrders = orders.size + if (isDefaultHub) 14 else 0,
-        pendingOrders = orders.count { it.status == OrderStatus.PENDING || it.status == OrderStatus.CONFIRMED },
-        deliveredOrders = orders.count { it.status == OrderStatus.DELIVERED } + if (isDefaultHub) 13 else 0,
-        rejectedOrders = orders.count { it.status == OrderStatus.REJECTED },
+        pendingOrders = orders.count { OrderStatus.isActiveDispatch(it.status) },
+        deliveredOrders = orders.count { OrderStatus.isDelivered(it.status) } + if (isDefaultHub) 13 else 0,
+        rejectedOrders = orders.count { OrderStatus.isUndelivered(it.status) },
         toCollectAmount = baseCollectAmt,
         toCollectShops = baseCollectCount,
         toSuppliersAmount = baseSupplierAmt + if (isDefaultHub) 12000.0 else 0.0,
@@ -1588,11 +1588,11 @@ private fun computePeriodMetrics(
     }
     ReportPeriod.MONTH -> {
       PeriodDashboardMetrics(
-        totalSales = orders.filter { it.status != OrderStatus.REJECTED }.sumOf { it.totalAmount } + if (isDefaultHub) 248600.0 else 0.0,
+        totalSales = orders.filter { !OrderStatus.isUndelivered(it.status) }.sumOf { it.totalAmount } + if (isDefaultHub) 248600.0 else 0.0,
         totalOrders = orders.size + if (isDefaultHub) 62 else 0,
-        pendingOrders = orders.count { it.status == OrderStatus.PENDING || it.status == OrderStatus.CONFIRMED },
-        deliveredOrders = orders.count { it.status == OrderStatus.DELIVERED } + if (isDefaultHub) 58 else 0,
-        rejectedOrders = orders.count { it.status == OrderStatus.REJECTED } + if (isDefaultHub) 3 else 0,
+        pendingOrders = orders.count { OrderStatus.isActiveDispatch(it.status) },
+        deliveredOrders = orders.count { OrderStatus.isDelivered(it.status) } + if (isDefaultHub) 58 else 0,
+        rejectedOrders = orders.count { OrderStatus.isUndelivered(it.status) } + if (isDefaultHub) 3 else 0,
         toCollectAmount = baseCollectAmt + if (isDefaultHub) 19500.0 else 0.0,
         toCollectShops = baseCollectCount + if (isDefaultHub) 4 else 0,
         toSuppliersAmount = baseSupplierAmt + if (isDefaultHub) 42000.0 else 0.0,

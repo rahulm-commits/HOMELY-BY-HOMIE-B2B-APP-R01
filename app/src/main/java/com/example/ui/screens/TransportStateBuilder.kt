@@ -44,6 +44,9 @@ data class TransportStopItem(
   val routeId: String = shop.routeId,
   val routeName: String = "",
   val routeColorIndex: Int = 0,
+  val undeliveredOrders: List<OrderRecord> = emptyList(),
+  val isUndelivered: Boolean = false,
+  val undeliveredReason: String = "",
 ) {
   val formattedStopNum: String
     get() = String.format(Locale.US, "%02d", stopNumber)
@@ -71,7 +74,13 @@ data class TransportRouteFleetSummary(
   val pendingCount: Int,
   val completionPercent: Int,
   val cashToCollect: Double,
-)
+  val deliveredCount: Int = completedCount,
+  val undeliveredCount: Int = 0,
+  val awaitingPackingCount: Int = 0,
+) {
+  val isVehicleCompleted: Boolean
+    get() = totalStops > 0 && pendingCount == 0
+}
 
 data class TransportRoutePlanState(
   val selectedRoute: DeliveryRoute?,
@@ -92,7 +101,13 @@ data class TransportRoutePlanState(
   val isAllRoutesMode: Boolean = false,
   val isUnallocatedMode: Boolean = false,
   val fleetSummaries: List<TransportRouteFleetSummary> = emptyList(),
+  val deliveredCount: Int = completedCount,
+  val undeliveredCount: Int = 0,
+  val awaitingPackingCount: Int = 0,
 ) {
+  val isVehicleCompleted: Boolean
+    get() = totalStops > 0 && pendingCount == 0
+
   fun activeTargetForRoute(targetRouteId: String): TransportStopItem? {
     if (!isAllRoutesMode) return activeTargetStop
     return fleetSummaries.firstOrNull { it.route.id == targetRouteId }?.activeTargetStop
@@ -318,6 +333,10 @@ fun buildTransportRoutePlanState(
   allRoutes: List<DeliveryRoute> = listOfNotNull(route),
   defaultHubLatitude: Double = DEFAULT_HUB_LAT,
   defaultHubLongitude: Double = DEFAULT_HUB_LNG,
+  packedOrderOverrides: Map<String, Boolean>? = null,
+  locallyUndeliveredShopIds: Set<String> = emptySet(),
+  localUndeliveredReasonsByShopId: Map<String, String> = emptyMap(),
+  activeTripDate: String? = null,
 ): TransportRoutePlanState {
   val uniqueOrders = allOrders.distinctBy { it.id.ifBlank { it.orderCode } }
 
@@ -336,6 +355,10 @@ fun buildTransportRoutePlanState(
       useShortestPath = useShortestPath,
       defaultHubLatitude = defaultHubLatitude,
       defaultHubLongitude = defaultHubLongitude,
+      packedOrderOverrides = packedOrderOverrides,
+      locallyUndeliveredShopIds = locallyUndeliveredShopIds,
+      localUndeliveredReasonsByShopId = localUndeliveredReasonsByShopId,
+      activeTripDate = activeTripDate,
     )
   }
 
@@ -354,6 +377,10 @@ fun buildTransportRoutePlanState(
       useShortestPath = useShortestPath,
       defaultHubLatitude = defaultHubLatitude,
       defaultHubLongitude = defaultHubLongitude,
+      packedOrderOverrides = packedOrderOverrides,
+      locallyUndeliveredShopIds = locallyUndeliveredShopIds,
+      localUndeliveredReasonsByShopId = localUndeliveredReasonsByShopId,
+      activeTripDate = activeTripDate,
     )
   }
 
@@ -373,6 +400,10 @@ fun buildTransportRoutePlanState(
       useShortestPath = useShortestPath,
       defaultHubLatitude = defaultHubLatitude,
       defaultHubLongitude = defaultHubLongitude,
+      packedOrderOverrides = packedOrderOverrides,
+      locallyUndeliveredShopIds = locallyUndeliveredShopIds,
+      localUndeliveredReasonsByShopId = localUndeliveredReasonsByShopId,
+      activeTripDate = activeTripDate,
     )
   }
 
@@ -392,6 +423,10 @@ fun buildTransportRoutePlanState(
       useShortestPath = useShortestPath,
       defaultHubLatitude = defaultHubLatitude,
       defaultHubLongitude = defaultHubLongitude,
+      packedOrderOverrides = packedOrderOverrides,
+      locallyUndeliveredShopIds = locallyUndeliveredShopIds,
+      localUndeliveredReasonsByShopId = localUndeliveredReasonsByShopId,
+      activeTripDate = activeTripDate,
     )
   }
 
@@ -411,6 +446,10 @@ fun buildTransportRoutePlanState(
       useShortestPath = useShortestPath,
       defaultHubLatitude = defaultHubLatitude,
       defaultHubLongitude = defaultHubLongitude,
+      packedOrderOverrides = packedOrderOverrides,
+      locallyUndeliveredShopIds = locallyUndeliveredShopIds,
+      localUndeliveredReasonsByShopId = localUndeliveredReasonsByShopId,
+      activeTripDate = activeTripDate,
     )
   }
 
@@ -426,6 +465,9 @@ fun buildTransportRoutePlanState(
       pendingCount = state.pendingCount,
       completionPercent = state.completionPercent,
       cashToCollect = state.cashToCollect,
+      deliveredCount = state.deliveredCount,
+      undeliveredCount = state.undeliveredCount,
+      awaitingPackingCount = state.awaitingPackingCount,
     )
   }
 
@@ -435,6 +477,9 @@ fun buildTransportRoutePlanState(
   val primaryActiveTarget = perRouteStates.firstNotNullOfOrNull { it.activeTargetStop }
   val totalCount = combinedStops.size
   val doneCount = combinedDelivered.size
+  val deliveredOnlyCount = perRouteStates.sumOf { it.deliveredCount }
+  val undeliveredOnlyCount = perRouteStates.sumOf { it.undeliveredCount }
+  val awaitingPackingTotal = perRouteStates.sumOf { it.awaitingPackingCount }
   val pendingCount = combinedUpcoming.size
   val pct = if (totalCount > 0) ((doneCount * 100) / totalCount) else 0
   val totalCash = combinedUpcoming.sumOf { it.totalAmountToCollect }
@@ -451,7 +496,7 @@ fun buildTransportRoutePlanState(
     pendingCount = pendingCount,
     completionPercent = pct,
     cashToCollect = totalCash,
-    estimatedFinishText = "$activeRouteCount Fleet Active",
+    estimatedFinishText = if (totalCount > 0 && pendingCount == 0) "Completed" else "$activeRouteCount Fleet Active",
     orderedWaypointsForMap = emptyList(),
     hasUserOriginForRouting = false,
     isShortestPathMode = useShortestPath,
@@ -459,6 +504,9 @@ fun buildTransportRoutePlanState(
     isAllRoutesMode = true,
     isUnallocatedMode = false,
     fleetSummaries = summaries,
+    deliveredCount = deliveredOnlyCount,
+    undeliveredCount = undeliveredOnlyCount,
+    awaitingPackingCount = awaitingPackingTotal,
   )
 }
 
@@ -476,6 +524,10 @@ private fun buildSingleRoutePlanState(
   useShortestPath: Boolean,
   defaultHubLatitude: Double = DEFAULT_HUB_LAT,
   defaultHubLongitude: Double = DEFAULT_HUB_LNG,
+  packedOrderOverrides: Map<String, Boolean>? = null,
+  locallyUndeliveredShopIds: Set<String> = emptySet(),
+  localUndeliveredReasonsByShopId: Map<String, String> = emptyMap(),
+  activeTripDate: String? = null,
 ): TransportRoutePlanState {
   val routeShops = allShops.filter { shop ->
     shop.status == ShopStatus.ACTIVE && when {
@@ -506,27 +558,84 @@ private fun buildSingleRoutePlanState(
     else -> "All Routes"
   }
 
-  val preliminaryStops = orderedShops.mapIndexed { index, shop ->
+  var awaitingPackingCount = 0
+  val preliminaryStops = mutableListOf<TransportStopItem>()
+
+  orderedShops.forEach { shop ->
     val shopOrders = uniqueOrders.filter { ord ->
       ord.shopId == shop.id ||
         (ord.shopCode.isNotBlank() && ord.shopCode.equals(shop.shopCode, ignoreCase = true))
     }
-    val activeOrders = shopOrders.filter {
-      it.status == OrderStatus.PENDING || it.status == OrderStatus.CONFIRMED
+    val rawActiveOrders = shopOrders.filter { OrderStatus.isActiveDispatch(it.status) }
+    val activeOrders = if (packedOrderOverrides == null) {
+      rawActiveOrders
+    } else {
+      rawActiveOrders.filter { ord ->
+        packedOrderOverrides[ord.id] == true ||
+          (ord.orderCode.isNotBlank() && packedOrderOverrides[ord.orderCode] == true)
+      }
     }
-    val deliveredOrders = shopOrders.filter { it.status == OrderStatus.DELIVERED }
+    val awaitingPackingOrders = if (packedOrderOverrides == null) {
+      emptyList()
+    } else {
+      rawActiveOrders.filter { ord ->
+        packedOrderOverrides[ord.id] != true &&
+          (ord.orderCode.isBlank() || packedOrderOverrides[ord.orderCode] != true)
+      }
+    }
+    awaitingPackingCount += awaitingPackingOrders.size
 
-    val isDone = locallyCompletedShopIds.contains(shop.id) ||
-      (deliveredOrders.isNotEmpty() && activeOrders.isEmpty())
+    val isLocallyDelivered = locallyCompletedShopIds.contains(shop.id)
+    val isLocallyUndelivered = locallyUndeliveredShopIds.contains(shop.id)
+
+    val allDeliveredOrders = shopOrders.filter { OrderStatus.isDelivered(it.status) }
+    val allUndeliveredOrders = shopOrders.filter { OrderStatus.isUndelivered(it.status) }
+
+    val deliveredOrders = if (packedOrderOverrides != null && activeTripDate != null) {
+      allDeliveredOrders.filter {
+        isLocallyDelivered || it.orderDate.isBlank() || it.orderDate == activeTripDate
+      }
+    } else {
+      allDeliveredOrders
+    }
+    val undeliveredOrders = if (packedOrderOverrides != null && activeTripDate != null) {
+      allUndeliveredOrders.filter {
+        isLocallyUndelivered || it.orderDate.isBlank() || it.orderDate == activeTripDate
+      }
+    } else {
+      allUndeliveredOrders
+    }
+
+    val includeInTransport = if (packedOrderOverrides == null) {
+      true
+    } else {
+      activeOrders.isNotEmpty() ||
+        deliveredOrders.isNotEmpty() ||
+        undeliveredOrders.isNotEmpty() ||
+        isLocallyDelivered ||
+        isLocallyUndelivered
+    }
+
+    if (!includeInTransport) {
+      return@forEach
+    }
+
+    val isSettledDelivered = isLocallyDelivered ||
+      (deliveredOrders.isNotEmpty() && activeOrders.isEmpty() && !isLocallyUndelivered)
+    val isSettledUndelivered = isLocallyUndelivered ||
+      (undeliveredOrders.isNotEmpty() && activeOrders.isEmpty() && deliveredOrders.isEmpty() && !isLocallyDelivered)
+    val isDone = isSettledDelivered || isSettledUndelivered
 
     val collectAmt = activeOrders.sumOf { it.totalAmount }
     val doneAmt = deliveredOrders.sumOf { it.totalAmount }
-    val packs = if (activeOrders.isNotEmpty()) {
-      activeOrders.sumOf { it.itemCount }
-    } else {
-      deliveredOrders.sumOf { it.itemCount }
+    val packs = when {
+      activeOrders.isNotEmpty() -> activeOrders.sumOf { it.itemCount }
+      deliveredOrders.isNotEmpty() -> deliveredOrders.sumOf { it.itemCount }
+      else -> undeliveredOrders.sumOf { it.itemCount }
     }
-    val primaryOrder = activeOrders.firstOrNull() ?: deliveredOrders.firstOrNull()
+    val primaryOrder = activeOrders.firstOrNull()
+      ?: deliveredOrders.firstOrNull()
+      ?: undeliveredOrders.firstOrNull()
 
     val distMeters = if (
       hasValidUserGps &&
@@ -537,15 +646,24 @@ private fun buildSingleRoutePlanState(
       null
     }
 
-    val pod = localPodNotesByShopId[shop.id]?.takeIf { it.isNotBlank() }
-      ?: deliveredOrders.firstOrNull()?.note?.takeIf { it.isNotBlank() }
-      ?: if (isDone) "POD Confirmed by ${shop.ownerName}" else ""
+    val resolvedUndeliveredReason = localUndeliveredReasonsByShopId[shop.id]?.takeIf { it.isNotBlank() }
+      ?: undeliveredOrders.firstOrNull()?.note?.takeIf { it.isNotBlank() }
+      ?: if (isSettledUndelivered) "Undelivered • Stock Restored" else ""
+
+    val pod = if (isSettledUndelivered) {
+      resolvedUndeliveredReason
+    } else {
+      localPodNotesByShopId[shop.id]?.takeIf { it.isNotBlank() }
+        ?: deliveredOrders.firstOrNull()?.note?.takeIf { it.isNotBlank() }
+        ?: if (isDone) "POD Confirmed by ${shop.ownerName}" else ""
+    }
 
     val noteText = activeOrders.firstOrNull()?.note.orEmpty().lowercase(Locale.US)
     val isPrepaid = noteText.contains("prepaid") || noteText.contains("upi")
     val payLabel = when {
       collectAmt > 0.0 && isPrepaid -> "Prepaid (UPI Verified)"
       collectAmt > 0.0 -> "COD: ₹${collectAmt.toInt()}"
+      isSettledUndelivered -> "Undelivered"
       doneAmt > 0.0 && isPrepaid -> "Prepaid"
       doneAmt > 0.0 -> "₹${doneAmt.toInt()} Collected"
       else -> "Scheduled Stop"
@@ -554,26 +672,31 @@ private fun buildSingleRoutePlanState(
     val arrivedByGps = distMeters != null && distMeters <= DELIVERY_ARRIVAL_RADIUS_METERS
     val arrivedManually = arrivedShopIds.contains(shop.id)
 
-    TransportStopItem(
-      stopNumber = index + 1,
-      shop = shop,
-      activeOrders = activeOrders,
-      deliveredOrders = deliveredOrders,
-      isCompleted = isDone,
-      isActiveTarget = false,
-      totalAmountToCollect = collectAmt,
-      deliveredAmount = doneAmt,
-      totalPacks = packs,
-      distanceFromUserMeters = distMeters,
-      primaryOrderCode = primaryOrder?.orderCode,
-      paymentLabel = payLabel,
-      isCod = collectAmt > 0.0 && !isPrepaid,
-      podNote = pod,
-      hasArrivedByGps = arrivedByGps,
-      isManualArrivalConfirmed = arrivedManually,
-      routeId = route?.id ?: shop.routeId,
-      routeName = resolvedRouteName,
-      routeColorIndex = route?.colorIndex ?: 0,
+    preliminaryStops.add(
+      TransportStopItem(
+        stopNumber = preliminaryStops.size + 1,
+        shop = shop,
+        activeOrders = activeOrders,
+        deliveredOrders = deliveredOrders,
+        isCompleted = isDone,
+        isActiveTarget = false,
+        totalAmountToCollect = collectAmt,
+        deliveredAmount = doneAmt,
+        totalPacks = packs,
+        distanceFromUserMeters = distMeters,
+        primaryOrderCode = primaryOrder?.orderCode,
+        paymentLabel = payLabel,
+        isCod = collectAmt > 0.0 && !isPrepaid && !isSettledUndelivered,
+        podNote = pod,
+        hasArrivedByGps = arrivedByGps,
+        isManualArrivalConfirmed = arrivedManually,
+        routeId = route?.id ?: shop.routeId,
+        routeName = resolvedRouteName,
+        routeColorIndex = route?.colorIndex ?: 0,
+        undeliveredOrders = undeliveredOrders,
+        isUndelivered = isSettledUndelivered,
+        undeliveredReason = resolvedUndeliveredReason,
+      )
     )
   }
 
@@ -588,6 +711,8 @@ private fun buildSingleRoutePlanState(
 
   val totalCount = finalStops.size
   val doneCount = delivered.size
+  val deliveredOnlyCount = delivered.count { !it.isUndelivered }
+  val undeliveredOnlyCount = delivered.count { it.isUndelivered }
   val pendingCount = upcoming.size
   val pct = if (totalCount > 0) ((doneCount * 100) / totalCount) else 0
   val cashToCollect = upcoming.sumOf { it.totalAmountToCollect }
@@ -631,6 +756,9 @@ private fun buildSingleRoutePlanState(
         pendingCount = pendingCount,
         completionPercent = pct,
         cashToCollect = cashToCollect,
+        deliveredCount = deliveredOnlyCount,
+        undeliveredCount = undeliveredOnlyCount,
+        awaitingPackingCount = awaitingPackingCount,
       )
     )
   } else {
@@ -656,6 +784,9 @@ private fun buildSingleRoutePlanState(
     isAllRoutesMode = false,
     isUnallocatedMode = isUnallocatedMode,
     fleetSummaries = fleetList,
+    deliveredCount = deliveredOnlyCount,
+    undeliveredCount = undeliveredOnlyCount,
+    awaitingPackingCount = awaitingPackingCount,
   )
 }
 

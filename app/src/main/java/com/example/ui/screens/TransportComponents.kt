@@ -32,8 +32,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
+import androidx.compose.material.icons.automirrored.rounded.AssignmentReturn
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -43,6 +45,8 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.HeadsetMic
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Lock
@@ -62,6 +66,8 @@ import androidx.compose.material.icons.rounded.TurnSlightLeft
 import androidx.compose.material.icons.rounded.TurnSlightRight
 import androidx.compose.material.icons.rounded.UTurnLeft
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -660,8 +666,13 @@ fun VehicleProgressCard(
                       tint = MaterialTheme.colorScheme.primary,
                       modifier = Modifier.size(15.dp),
                     )
+                    val settledSuffix = if (planState.undeliveredCount > 0) {
+                      " (${planState.undeliveredCount} Undel.)"
+                    } else {
+                      ""
+                    }
                     Text(
-                      text = "${planState.completedCount} of ${planState.totalStops} Stops Completed",
+                      text = "${planState.completedCount} of ${planState.totalStops} Stops Completed$settledSuffix",
                       style = MaterialTheme.typography.labelMedium,
                       fontWeight = FontWeight.SemiBold,
                       color = MaterialTheme.colorScheme.onSurface,
@@ -1143,6 +1154,7 @@ fun UpcomingStopCard(
   activeTargetStopNumber: Int? = null,
   onFocusActiveStop: () -> Unit = {},
   onConfirmArrived: () -> Unit = {},
+  onMarkUndelivered: () -> Unit = {},
   tagPrefix: String = "",
 ) {
   Surface(
@@ -1439,6 +1451,42 @@ fun UpcomingStopCard(
             }
           }
         }
+        if (stop.isActiveTarget && stop.activeOrders.isNotEmpty()) {
+          Surface(
+            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+            shape = RoundedCornerShape(9.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(9.dp))
+              .clickable(onClick = onMarkUndelivered)
+              .testTag("transport_${tagPrefix}mark_undelivered_${stop.stopNumber}"),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 7.dp, horizontal = 10.dp),
+              horizontalArrangement = Arrangement.Center,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Rounded.AssignmentReturn,
+                contentDescription = "Mark shop stop undelivered",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(15.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = "Shop Closed / Mark Undelivered",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
       }
     }
   }
@@ -1451,10 +1499,17 @@ fun DeliveredStopCard(
   modifier: Modifier = Modifier,
   tagPrefix: String = "",
 ) {
+  val isUndelivered = stop.isUndelivered
+  val accentColor = if (isUndelivered) MaterialTheme.colorScheme.error else MaterialTheme.semanticColors.success
+  val containerTint = if (isUndelivered) MaterialTheme.colorScheme.errorContainer else MaterialTheme.semanticColors.successContainer
+
   Surface(
     color = MaterialTheme.colorScheme.surface,
     shape = RoundedCornerShape(14.dp),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+    border = BorderStroke(
+      width = 1.dp,
+      color = if (isUndelivered) accentColor.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+    ),
     shadowElevation = 2.dp,
     modifier = modifier
       .fillMaxWidth()
@@ -1477,15 +1532,15 @@ fun DeliveredStopCard(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Surface(
-            color = MaterialTheme.semanticColors.success,
+            color = accentColor,
             shape = CircleShape,
             modifier = Modifier.size(25.dp),
           ) {
             Box(contentAlignment = Alignment.Center) {
               Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = "Delivered",
-                tint = MaterialTheme.colorScheme.onSecondary,
+                imageVector = if (isUndelivered) Icons.Rounded.Close else Icons.Rounded.Check,
+                contentDescription = if (isUndelivered) "Undelivered" else "Delivered",
+                tint = Color.White,
                 modifier = Modifier.size(15.dp),
               )
             }
@@ -1500,7 +1555,11 @@ fun DeliveredStopCard(
               overflow = TextOverflow.Ellipsis,
             )
             Text(
-              text = "${stop.shop.shopCode} • Stop ${stop.formattedStopNum} Delivered",
+              text = if (isUndelivered) {
+                "${stop.shop.shopCode} • Stop ${stop.formattedStopNum} Undelivered"
+              } else {
+                "${stop.shop.shopCode} • Stop ${stop.formattedStopNum} Delivered"
+              },
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
@@ -1510,39 +1569,188 @@ fun DeliveredStopCard(
         }
 
         Surface(
-          color = MaterialTheme.semanticColors.successContainer,
+          color = containerTint,
           shape = RoundedCornerShape(6.dp),
         ) {
           Text(
-            text = stop.paymentLabel,
+            text = if (isUndelivered) "Undelivered" else stop.paymentLabel,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.semanticColors.success,
+            color = accentColor,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
           )
         }
       }
 
-      if (stop.podNote.isNotBlank()) {
+      val noteText = if (isUndelivered) {
+        stop.undeliveredReason.ifBlank { stop.podNote }
+      } else {
+        stop.podNote
+      }
+      if (noteText.isNotBlank()) {
         Row(
           modifier = Modifier.padding(start = 33.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
           Icon(
-            imageVector = Icons.Rounded.Edit,
+            imageVector = if (isUndelivered) Icons.AutoMirrored.Rounded.AssignmentReturn else Icons.Rounded.Edit,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.secondary,
+            tint = if (isUndelivered) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
             modifier = Modifier.size(13.dp),
           )
           Text(
-            text = stop.podNote,
+            text = noteText,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            color = if (isUndelivered) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
           )
         }
+      }
+    }
+  }
+}
+
+@Composable
+fun TransportVehicleCompletedCard(
+  planState: TransportRoutePlanState,
+  onOpenOrderHistory: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val routeLabel = planState.selectedRoute?.name ?: if (planState.isAllRoutesMode) {
+    "All Fleet Vehicles"
+  } else {
+    "Vehicle Route"
+  }
+  val statsText = buildString {
+    append("${planState.deliveredCount} Delivered")
+    if (planState.undeliveredCount > 0) {
+      append(" • ${planState.undeliveredCount} Undelivered")
+    }
+    append(" • Saved to Order History")
+  }
+  Surface(
+    color = MaterialTheme.semanticColors.successContainer.copy(alpha = 0.65f),
+    shape = RoundedCornerShape(14.dp),
+    border = BorderStroke(1.dp, MaterialTheme.semanticColors.success.copy(alpha = 0.45f)),
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("transport_vehicle_completed_banner"),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Surface(
+          color = MaterialTheme.semanticColors.success,
+          shape = CircleShape,
+          modifier = Modifier.size(34.dp),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Rounded.TaskAlt,
+              contentDescription = "Vehicle delivery completed",
+              tint = Color.White,
+              modifier = Modifier.size(20.dp),
+            )
+          }
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = "$routeLabel — Delivery Complete",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = statsText,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+      Button(
+        onClick = onOpenOrderHistory,
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.semanticColors.success),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("transport_open_order_history_btn"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.History,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text("View Archived Orders in Order History", fontWeight = FontWeight.Bold)
+      }
+    }
+  }
+}
+
+@Composable
+fun TransportAwaitingPackingCard(
+  awaitingCount: Int,
+  onOpenPacking: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+    shape = RoundedCornerShape(12.dp),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+    modifier = modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(12.dp))
+      .clickable(onClick = onOpenPacking)
+      .testTag("transport_awaiting_packing_banner"),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Inventory2,
+        contentDescription = "Awaiting packing",
+        tint = MaterialTheme.colorScheme.secondary,
+        modifier = Modifier.size(20.dp),
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "$awaitingCount order(s) awaiting Packing",
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+          text = "Pack orders in Packing to move them into Transport dispatch.",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Surface(
+        color = MaterialTheme.colorScheme.secondary,
+        shape = RoundedCornerShape(8.dp),
+      ) {
+        Text(
+          text = "Open Packing",
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSecondary,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+        )
       }
     }
   }

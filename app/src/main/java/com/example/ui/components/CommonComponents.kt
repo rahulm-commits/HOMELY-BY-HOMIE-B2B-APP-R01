@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Factory
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.LocalShipping
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Factory
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.LocalShipping
@@ -114,7 +116,8 @@ enum class AppDestination(
   SUPPLIERS("Suppliers", Icons.Rounded.Factory, Icons.Outlined.Factory, false, true, "nav_suppliers"),
   ROUTES("Routes", Icons.AutoMirrored.Rounded.AltRoute, Icons.AutoMirrored.Outlined.AltRoute, false, true, "nav_routes"),
   PAYMENTS("Payments", Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, false, true, "nav_payments"),
-  PRODUCTS("Products", Icons.Rounded.Warehouse, Icons.Outlined.Warehouse, false, true, "nav_products");
+  PRODUCTS("Products", Icons.Rounded.Warehouse, Icons.Outlined.Warehouse, false, true, "nav_products"),
+  ORDER_HISTORY("History", Icons.Rounded.History, Icons.Outlined.History, false, true, "nav_order_history");
 
   companion object {
     val bottomBarPrimary = entries.filter { it.isPrimaryBottomBar }
@@ -494,7 +497,7 @@ fun HomelyBottomBar(
   modifier: Modifier = Modifier,
 ) {
   Column(modifier = modifier.fillMaxWidth()) {
-    // Expansion menu revealing the remaining 4 navigation options
+    // Expansion menu revealing the remaining navigation options
     AnimatedVisibility(
       visible = isMoreExpanded,
       enter = fadeIn() + slideInVertically { it / 2 },
@@ -517,7 +520,7 @@ fun HomelyBottomBar(
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             Text(
-              text = "More Modules (4)",
+              text = "More Modules (${AppDestination.expandedMenuItems.size})",
               style = MaterialTheme.typography.titleSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -537,53 +540,61 @@ fun HomelyBottomBar(
             }
           }
           Spacer(modifier = Modifier.height(4.dp))
-          Row(
+          val itemRows = remember { AppDestination.expandedMenuItems.chunked(3) }
+          Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            AppDestination.expandedMenuItems.forEach { item ->
-              val selected = currentDestination == item
-              Surface(
-                color = if (selected) {
-                  MaterialTheme.colorScheme.primaryContainer
-                } else {
-                  MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                  .weight(1f)
-                  .minimumInteractiveComponentSize()
-                  .clip(RoundedCornerShape(12.dp))
-                  .clickable { onSelectDestination(item) }
-                  .testTag(item.testTag),
+            itemRows.forEach { rowItems ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
               ) {
-                Column(
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.Center,
-                  modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-                ) {
-                  Icon(
-                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                    contentDescription = item.title,
-                    tint = if (selected) {
-                      MaterialTheme.colorScheme.primary
-                    } else {
-                      MaterialTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier.size(21.dp),
-                  )
-                  Spacer(modifier = Modifier.height(3.dp))
-                  Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.labelMedium,
+                rowItems.forEach { item ->
+                  val selected = currentDestination == item
+                  Surface(
                     color = if (selected) {
-                      MaterialTheme.colorScheme.onPrimaryContainer
+                      MaterialTheme.colorScheme.primaryContainer
                     } else {
-                      MaterialTheme.colorScheme.onSurface
+                      MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                     },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                      .weight(1f)
+                      .minimumInteractiveComponentSize()
+                      .clip(RoundedCornerShape(12.dp))
+                      .clickable { onSelectDestination(item) }
+                      .testTag(item.testTag),
+                  ) {
+                    Column(
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                      verticalArrangement = Arrangement.Center,
+                      modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                    ) {
+                      Icon(
+                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                        contentDescription = item.title,
+                        tint = if (selected) {
+                          MaterialTheme.colorScheme.primary
+                        } else {
+                          MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.size(21.dp),
+                      )
+                      Spacer(modifier = Modifier.height(3.dp))
+                      Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) {
+                          MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                          MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  }
                 }
               }
             }
@@ -592,7 +603,7 @@ fun HomelyBottomBar(
       }
     }
 
-    // Bottom Navigation Bar: 5 primary buttons + 3-dot Expansion Menu button = 9 total modules
+    // Bottom Navigation Bar: 5 primary buttons + More expansion drawer (10 total modules)
     Surface(
       tonalElevation = 0.dp,
       shadowElevation = 8.dp,

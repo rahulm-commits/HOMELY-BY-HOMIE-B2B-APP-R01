@@ -248,7 +248,7 @@ class DmcSyncAndRecoveryEngine(
 
     val immutableOrdersCount = backupSnapshot.orders.count { ord ->
       val existing = currentServerSnapshot.orders.firstOrNull { it.id == ord.id || it.orderCode == ord.orderCode }
-      existing != null && existing.status in listOf(OrderStatus.DELIVERED, OrderStatus.REJECTED)
+      existing != null && OrderStatus.isTerminal(existing.status)
     }
     val immutableNote = if (immutableOrdersCount > 0) {
       "$immutableOrdersCount delivered/rejected order(s) exist on server: Firestore rules block remote edits on finalized orders, so updates stay protected in local/laptop cache."

@@ -64,6 +64,8 @@ import com.example.ui.components.haversineDistanceMeters
 import com.example.ui.components.observeDeviceLocationFlow
 import com.example.ui.components.openDialer
 import com.example.ui.theme.semanticColors
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -80,6 +82,10 @@ fun TransportScreen(
   onSaveRoute: (DeliveryRoute, String) -> Unit = { _, _ -> },
   activeHub: HubProfile = HubCatalog.DEFAULT_HUB,
   onOpenHubSwitcher: () -> Unit = {},
+  onMarkOrderUndelivered: (orderId: String, shopName: String, reasonNote: String) -> Unit = { _, _, _ -> },
+  packedOrderOverrides: Map<String, Boolean>? = null,
+  onNavigateToPacking: () -> Unit = {},
+  onNavigateToOrderHistory: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -117,11 +123,17 @@ fun TransportScreen(
   var showDirectionsSheet by remember { mutableStateOf(false) }
   var isFullscreenNav by rememberSaveable { mutableStateOf(false) }
   var stopPendingPodDialog by remember { mutableStateOf<TransportStopItem?>(null) }
+  var stopPendingUndeliveredDialog by remember { mutableStateOf<TransportStopItem?>(null) }
 
   var locallyCompletedShopIds by remember { mutableStateOf(setOf<String>()) }
   var localPodNotesByShopId by remember { mutableStateOf(mapOf<String, String>()) }
+  var locallyUndeliveredShopIds by remember { mutableStateOf(setOf<String>()) }
+  var localUndeliveredReasonsByShopId by remember { mutableStateOf(mapOf<String, String>()) }
   var arrivedShopIds by remember { mutableStateOf(setOf<String>()) }
   var redirectedToStopId by remember { mutableStateOf<String?>(null) }
+  val activeTripDate = remember {
+    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+  }
 
   var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
   var userLat by remember { mutableStateOf<Double?>(null) }
@@ -146,6 +158,8 @@ fun TransportScreen(
       arrivedShopIds = emptySet()
       locallyCompletedShopIds = emptySet()
       localPodNotesByShopId = emptyMap()
+      locallyUndeliveredShopIds = emptySet()
+      localUndeliveredReasonsByShopId = emptyMap()
       routeGeometry = null
       followUserLocation = false
       fitBoundsTrigger++
@@ -206,12 +220,16 @@ fun TransportScreen(
     orders,
     locallyCompletedShopIds,
     localPodNotesByShopId,
+    locallyUndeliveredShopIds,
+    localUndeliveredReasonsByShopId,
+    packedOrderOverrides,
     arrivedShopIds,
     userLat,
     userLng,
     useShortestPath,
     activeHub.latitude,
     activeHub.longitude,
+    activeTripDate,
   ) {
     buildTransportRoutePlanState(
       route = activeRoute,
@@ -227,6 +245,10 @@ fun TransportScreen(
       allRoutes = routes,
       defaultHubLatitude = activeHub.latitude,
       defaultHubLongitude = activeHub.longitude,
+      packedOrderOverrides = packedOrderOverrides,
+      locallyUndeliveredShopIds = locallyUndeliveredShopIds,
+      localUndeliveredReasonsByShopId = localUndeliveredReasonsByShopId,
+      activeTripDate = if (packedOrderOverrides != null) activeTripDate else null,
     )
   }
 
@@ -313,7 +335,7 @@ fun TransportScreen(
   val completeStopAction: (TransportStopItem, String) -> Unit = { stop, podNote ->
     val activeTarget = planState.activeTargetForRoute(stop.routeId)
     when {
-      stop.isCompleted || locallyCompletedShopIds.contains(stop.shop.id) -> {
+      stop.isCompleted || locallyCompletedShopIds.contains(stop.shop.id) || locallyUndeliveredShopIds.contains(stop.shop.id) -> {
         stopPendingPodDialog = null
       }
       !stop.isActiveTarget || (activeTarget != null && activeTarget.shop.id != stop.shop.id) -> {
@@ -348,6 +370,49 @@ fun TransportScreen(
           selectedPinShopId = null
           redirectedToStopId = null
           onShowFeedback("All ${planState.totalStops} deliveries completed!")
+        }
+      }
+    }
+  }
+
+  val markStopUndeliveredAction: (TransportStopItem, String) -> Unit = { stop, reasonNote ->
+    val activeTarget = planState.activeTargetForRoute(stop.routeId)
+    when {
+      stop.isCompleted || locallyCompletedShopIds.contains(stop.shop.id) || locallyUndeliveredShopIds.contains(stop.shop.id) -> {
+        stopPendingUndeliveredDialog = null
+      }
+      !stop.isActiveTarget || (activeTarget != null && activeTarget.shop.id != stop.shop.id) -> {
+        stopPendingUndeliveredDialog = null
+        val seqPrompt = if (activeTarget != null) {
+          "Handle stops in sequence: resolve Stop ${activeTarget.formattedStopNum} (${activeTarget.shortShopName}) first."
+        } else {
+          "Stops must follow route sequence."
+        }
+        onShowFeedback(seqPrompt)
+      }
+      else -> {
+        stopPendingUndeliveredDialog = null
+        val nextTarget = planState.upcomingStops.firstOrNull {
+          it.routeId == stop.routeId && it.shop.id != stop.shop.id
+        } ?: planState.upcomingStops.firstOrNull { it.shop.id != stop.shop.id }
+        localUndeliveredReasonsByShopId = localUndeliveredReasonsByShopId + (stop.shop.id to reasonNote)
+        locallyUndeliveredShopIds = locallyUndeliveredShopIds + stop.shop.id
+        val distinctOrders = stop.activeOrders.distinctBy { it.id.ifBlank { it.orderCode } }
+        distinctOrders.forEach { order ->
+          onMarkOrderUndelivered(order.id, stop.shop.name, reasonNote)
+        }
+        if (nextTarget != null) {
+          selectedPinShopId = nextTarget.shop.id
+          redirectedToStopId = nextTarget.shop.id
+          followUserLocation = false
+          focusShopTrigger++
+          onShowFeedback(
+            "Stop ${stop.formattedStopNum} marked Undelivered ($reasonNote). Next: Stop ${nextTarget.formattedStopNum}"
+          )
+        } else {
+          selectedPinShopId = null
+          redirectedToStopId = null
+          onShowFeedback("All ${planState.totalStops} stops settled and archived to Order History!")
         }
       }
     }
@@ -449,8 +514,13 @@ fun TransportScreen(
         }
       },
       onConfirmArrivedClick = {
-        if (fullscreenActiveTarget != null && !fullscreenActiveTarget.isCompleted && !locallyCompletedShopIds.contains(fullscreenActiveTarget.shop.id)) {
+        if (fullscreenActiveTarget != null && !fullscreenActiveTarget.isCompleted && !locallyCompletedShopIds.contains(fullscreenActiveTarget.shop.id) && !locallyUndeliveredShopIds.contains(fullscreenActiveTarget.shop.id)) {
           confirmArrivedAction(fullscreenActiveTarget)
+        }
+      },
+      onMarkActiveUndeliveredClick = {
+        if (fullscreenActiveTarget != null && !fullscreenActiveTarget.isCompleted && !locallyCompletedShopIds.contains(fullscreenActiveTarget.shop.id) && !locallyUndeliveredShopIds.contains(fullscreenActiveTarget.shop.id)) {
+          stopPendingUndeliveredDialog = fullscreenActiveTarget
         }
       },
       isRedirectingToNextStop = fullscreenActiveTarget?.shop?.id != null &&
@@ -469,16 +539,17 @@ fun TransportScreen(
       }
     }
 
-    Box(
+    Column(
       modifier = modifier
         .fillMaxSize()
         .background(MaterialTheme.colorScheme.background),
     ) {
       LazyColumn(
-        contentPadding = PaddingValues(top = 0.dp, bottom = 78.dp),
+        contentPadding = PaddingValues(top = 0.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
         modifier = Modifier
-          .fillMaxSize()
+          .weight(1f)
+          .fillMaxWidth()
           .testTag("transport_stop_list"),
       ) {
         item(key = "transport_top_bar") {
@@ -628,6 +699,26 @@ fun TransportScreen(
           }
         }
 
+        if (planState.awaitingPackingCount > 0) {
+          item(key = "awaiting_packing_banner") {
+            TransportAwaitingPackingCard(
+              awaitingCount = planState.awaitingPackingCount,
+              onOpenPacking = onNavigateToPacking,
+              modifier = Modifier.padding(horizontal = 10.dp),
+            )
+          }
+        }
+
+        if (planState.isVehicleCompleted && selectedFilter != TransportStopFilter.PENDING) {
+          item(key = "vehicle_completed_banner") {
+            TransportVehicleCompletedCard(
+              planState = planState,
+              onOpenOrderHistory = onNavigateToOrderHistory,
+              modifier = Modifier.padding(horizontal = 10.dp),
+            )
+          }
+        }
+
         if (planState.totalStops == 0) {
           item(key = "empty_route_card") {
             Surface(
@@ -652,24 +743,39 @@ fun TransportScreen(
                 )
                 Text(
                   text = when {
-                    planState.isAllRoutesMode -> "No active shops assigned across routes"
-                    planState.isUnallocatedMode -> "No unassigned shops pending"
-                    else -> "No active shops assigned to ${activeRoute?.name ?: "this route"}"
+                    planState.awaitingPackingCount > 0 ->
+                      "${planState.awaitingPackingCount} order(s) waiting in Packing"
+                    planState.isAllRoutesMode -> "No packed deliveries ready across routes"
+                    planState.isUnallocatedMode -> "No unassigned deliveries ready"
+                    else -> "No packed deliveries ready on ${activeRoute?.name ?: "this route"}"
                   },
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.Bold,
                   color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                  text = "Allocate shops and configure stop sequence (1, 2, 3...) in Route Planning.",
+                  text = if (planState.awaitingPackingCount > 0) {
+                    "Mark orders as Packed in Packing first so they enter Transport dispatch."
+                  } else {
+                    "Packed orders appear here automatically, or assign stops in Route Planning."
+                  },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(
-                  onClick = onNavigateToRoutes,
-                  colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                ) {
-                  Text("Open Route Planning")
+                if (planState.awaitingPackingCount > 0) {
+                  Button(
+                    onClick = onNavigateToPacking,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                  ) {
+                    Text("Open Packing")
+                  }
+                } else {
+                  Button(
+                    onClick = onNavigateToRoutes,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                  ) {
+                    Text("Open Route Planning")
+                  }
                 }
               }
             }
@@ -772,13 +878,25 @@ fun TransportScreen(
                         confirmArrivedAction(stop)
                       }
                     },
+                    onMarkUndelivered = {
+                      if (
+                        stop.isActiveTarget &&
+                        routeActiveTarget?.shop?.id == stop.shop.id &&
+                        !stop.isCompleted &&
+                        !locallyCompletedShopIds.contains(stop.shop.id) &&
+                        !locallyUndeliveredShopIds.contains(stop.shop.id)
+                      ) {
+                        stopPendingUndeliveredDialog = stop
+                      }
+                    },
                     onMarkDelivered = {
                       if (
                         stop.isActiveTarget &&
                         routeActiveTarget?.shop?.id == stop.shop.id &&
                         stop.isReadyToCompleteDelivery &&
                         !stop.isCompleted &&
-                        !locallyCompletedShopIds.contains(stop.shop.id)
+                        !locallyCompletedShopIds.contains(stop.shop.id) &&
+                        !locallyUndeliveredShopIds.contains(stop.shop.id)
                       ) {
                         stopPendingPodDialog = stop
                       } else if (stop.isActiveTarget && !stop.isReadyToCompleteDelivery) {
@@ -823,6 +941,18 @@ fun TransportScreen(
                       confirmArrivedAction(stop)
                     }
                   },
+                  onMarkUndelivered = {
+                    val activeTarget = planState.activeTargetStop
+                    if (
+                      stop.isActiveTarget &&
+                      activeTarget?.shop?.id == stop.shop.id &&
+                      !stop.isCompleted &&
+                      !locallyCompletedShopIds.contains(stop.shop.id) &&
+                      !locallyUndeliveredShopIds.contains(stop.shop.id)
+                    ) {
+                      stopPendingUndeliveredDialog = stop
+                    }
+                  },
                   onMarkDelivered = {
                     val activeTarget = planState.activeTargetStop
                     if (
@@ -830,7 +960,8 @@ fun TransportScreen(
                       activeTarget?.shop?.id == stop.shop.id &&
                       stop.isReadyToCompleteDelivery &&
                       !stop.isCompleted &&
-                      !locallyCompletedShopIds.contains(stop.shop.id)
+                      !locallyCompletedShopIds.contains(stop.shop.id) &&
+                      !locallyUndeliveredShopIds.contains(stop.shop.id)
                     ) {
                       stopPendingPodDialog = stop
                     } else if (stop.isActiveTarget && !stop.isReadyToCompleteDelivery) {
@@ -864,20 +995,29 @@ fun TransportScreen(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Text(
-                text = "Delivered Today (${filteredDelivered.size})",
+                text = if (planState.undeliveredCount > 0) {
+                  "Settled Stops (${filteredDelivered.size})"
+                } else {
+                  "Delivered Today (${filteredDelivered.size})"
+                },
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
               )
+              val hasUndel = planState.undeliveredCount > 0
               Surface(
-                color = MaterialTheme.semanticColors.successContainer,
+                color = if (hasUndel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.semanticColors.successContainer,
                 shape = RoundedCornerShape(999.dp),
               ) {
                 Text(
-                  text = "100% On-Time",
+                  text = if (hasUndel) {
+                    "${planState.deliveredCount} Del • ${planState.undeliveredCount} Undel"
+                  } else {
+                    "100% On-Time"
+                  },
                   style = MaterialTheme.typography.labelSmall,
                   fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.semanticColors.success,
+                  color = if (hasUndel) MaterialTheme.colorScheme.secondary else MaterialTheme.semanticColors.success,
                   modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
               }
@@ -1029,7 +1169,6 @@ fun TransportScreen(
             }
           }
         },
-        modifier = Modifier.align(Alignment.BottomCenter),
       )
     }
   }
@@ -1056,12 +1195,19 @@ fun TransportScreen(
       onMarkActiveDelivered = {
         showDirectionsSheet = false
         val active = planState.activeTargetStop
-        if (active != null && !active.isCompleted && !locallyCompletedShopIds.contains(active.shop.id)) {
+        if (active != null && !active.isCompleted && !locallyCompletedShopIds.contains(active.shop.id) && !locallyUndeliveredShopIds.contains(active.shop.id)) {
           if (active.isReadyToCompleteDelivery) {
             stopPendingPodDialog = active
           } else {
             confirmArrivedAction(active)
           }
+        }
+      },
+      onMarkActiveUndelivered = {
+        showDirectionsSheet = false
+        val active = planState.activeTargetStop
+        if (active != null && !active.isCompleted && !locallyCompletedShopIds.contains(active.shop.id) && !locallyUndeliveredShopIds.contains(active.shop.id)) {
+          stopPendingUndeliveredDialog = active
         }
       },
       onDismiss = { showDirectionsSheet = false },
@@ -1073,6 +1219,14 @@ fun TransportScreen(
       stop = targetStop,
       onConfirmDelivered = { podNote -> completeStopAction(targetStop, podNote) },
       onDismiss = { stopPendingPodDialog = null },
+    )
+  }
+
+  stopPendingUndeliveredDialog?.let { targetStop ->
+    MarkUndeliveredBottomSheet(
+      stop = targetStop,
+      onConfirmUndelivered = { reasonNote -> markStopUndeliveredAction(targetStop, reasonNote) },
+      onDismiss = { stopPendingUndeliveredDialog = null },
     )
   }
 
