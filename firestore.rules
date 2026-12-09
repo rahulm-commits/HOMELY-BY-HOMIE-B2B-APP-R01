@@ -59,6 +59,7 @@ service cloud.firestore {
         isOptionalString(data, 'confirmedPriceNotes', 600) &&
         isOptionalString(data, 'mapsLink', 600) &&
         isOptionalString(data, 'addedBy', 120) &&
+        isOptionalString(data, 'hubId', 64) &&
         isOptionalNumber(data, 'latitude') &&
         isOptionalNumber(data, 'longitude') &&
         isValidTimestamp(data.createdAt) &&
@@ -78,6 +79,7 @@ service cloud.firestore {
         data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 800 &&
         data.orderDate is string && data.orderDate.size() >= 4 && data.orderDate.size() <= 32 &&
         isOptionalString(data, 'note', 500) &&
+        isOptionalString(data, 'hubId', 64) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -91,6 +93,7 @@ service cloud.firestore {
         data.quantity is int && data.quantity >= 0 && data.quantity <= 1000000 &&
         data.minThreshold is int && data.minThreshold >= 0 && data.minThreshold <= 100000 &&
         data.unitPrice is number && data.unitPrice >= 0 &&
+        isOptionalString(data, 'hubId', 64) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -106,6 +109,7 @@ service cloud.firestore {
         data.toSuppliersAmount is number && data.toSuppliersAmount >= 0 &&
         data.toSuppliersCount is int && data.toSuppliersCount >= 0 && data.toSuppliersCount <= 100000 &&
         data.seeded is bool &&
+        isOptionalString(data, 'hubId', 64) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -132,6 +136,7 @@ service cloud.firestore {
         isOptionalString(data, 'notes', 600) &&
         isOptionalString(data, 'variantsJson', 4000) &&
         isOptionalString(data, 'addedDate', 32) &&
+        isOptionalString(data, 'hubId', 64) &&
         (!( 'salesVelocity' in data ) || (data.salesVelocity is int && data.salesVelocity >= 0 && data.salesVelocity <= 1000000)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -153,6 +158,7 @@ service cloud.firestore {
         isOptionalString(data, 'referenceNumber', 80) &&
         isOptionalString(data, 'recordedBy', 100) &&
         isOptionalString(data, 'note', 500) &&
+        isOptionalString(data, 'hubId', 64) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -172,6 +178,7 @@ service cloud.firestore {
         isOptionalString(data, 'category', 64) &&
         isOptionalString(data, 'billDate', 32) &&
         isOptionalString(data, 'notes', 500) &&
+        isOptionalString(data, 'hubId', 64) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -199,6 +206,7 @@ service cloud.firestore {
         isOptionalString(data, 'notes', 600) &&
         isOptionalString(data, 'addedDate', 32) &&
         isOptionalString(data, 'addedBy', 120) &&
+        isOptionalString(data, 'hubId', 64) &&
         isOptionalNumber(data, 'latitude') &&
         isOptionalNumber(data, 'longitude') &&
         isValidTimestamp(data.createdAt) &&
@@ -208,6 +216,7 @@ service cloud.firestore {
     function isValidDeliveryRoute(data, userId) {
       return data.userId is string && data.userId == userId &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isOptionalString(data, 'hubId', 64) &&
         isOptionalString(data, 'vehicle', 120) &&
         data.maxCrates is int && data.maxCrates >= 1 && data.maxCrates <= 500 &&
         isOptionalString(data, 'driverName', 100) &&
@@ -232,7 +241,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'shopCode', 'name', 'ownerName', 'phone', 'secondaryPhone',
+          'userId', 'hubId', 'shopCode', 'name', 'ownerName', 'phone', 'secondaryPhone',
           'address', 'pinCode', 'routeId', 'photoUri', 'latitude', 'longitude',
           'note', 'status', 'inquiryStatus', 'enquiryDate', 'callDate',
           'lastOrderDate', 'lastCallDate', 'confirmedPriceNotes', 'mapsLink',
@@ -245,7 +254,7 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'shopCode', 'name', 'ownerName', 'phone', 'secondaryPhone',
+          'hubId', 'shopCode', 'name', 'ownerName', 'phone', 'secondaryPhone',
           'address', 'pinCode', 'routeId', 'photoUri', 'latitude', 'longitude',
           'note', 'status', 'inquiryStatus', 'enquiryDate', 'callDate',
           'lastOrderDate', 'lastCallDate', 'confirmedPriceNotes', 'mapsLink',
@@ -265,7 +274,7 @@ service cloud.firestore {
           'orderDate', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'orderCode', 'shopId', 'shopCode', 'shopName',
+          'userId', 'hubId', 'orderCode', 'shopId', 'shopCode', 'shopName',
           'routeId', 'status', 'totalAmount', 'itemCount', 'itemsSummary',
           'orderDate', 'note', 'createdAt', 'updatedAt'
         ]) &&
@@ -278,7 +287,7 @@ service cloud.firestore {
         existing().status != 'delivered' &&
         existing().status != 'rejected' &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'totalAmount', 'itemCount', 'itemsSummary', 'note', 'updatedAt'
+          'hubId', 'status', 'totalAmount', 'itemCount', 'itemsSummary', 'note', 'updatedAt'
         ]);
       allow delete: if isOwner(userId) && isValidId(orderId);
     }
@@ -293,7 +302,7 @@ service cloud.firestore {
           'quantity', 'minThreshold', 'unitPrice', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'productCode', 'productName', 'packSize', 'category',
+          'userId', 'hubId', 'productCode', 'productName', 'packSize', 'category',
           'quantity', 'minThreshold', 'unitPrice', 'createdAt', 'updatedAt'
         ]) &&
         isValidStockItem(incoming(), userId);
@@ -303,7 +312,7 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'quantity', 'minThreshold', 'unitPrice', 'updatedAt'
+          'hubId', 'quantity', 'minThreshold', 'unitPrice', 'updatedAt'
         ]);
       allow delete: if isOwner(userId) && isValidId(stockId);
     }
@@ -319,7 +328,7 @@ service cloud.firestore {
           'toSuppliersAmount', 'toSuppliersCount', 'seeded', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'shopRegTarget', 'vehiclesToDispatch', 'vehiclesOnRoad',
+          'userId', 'hubId', 'shopRegTarget', 'vehiclesToDispatch', 'vehiclesOnRoad',
           'returnsCollected', 'toCollectAmount', 'toCollectShops',
           'toSuppliersAmount', 'toSuppliersCount', 'seeded', 'createdAt', 'updatedAt'
         ]) &&
@@ -330,7 +339,7 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'shopRegTarget', 'vehiclesToDispatch', 'vehiclesOnRoad',
+          'hubId', 'shopRegTarget', 'vehiclesToDispatch', 'vehiclesOnRoad',
           'returnsCollected', 'toCollectAmount', 'toCollectShops',
           'toSuppliersAmount', 'toSuppliersCount', 'seeded', 'updatedAt'
         ]);
@@ -348,7 +357,7 @@ service cloud.firestore {
           'status', 'hasVariants', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'productCode', 'sku', 'barcode', 'name', 'category', 'brand',
+          'userId', 'hubId', 'productCode', 'sku', 'barcode', 'name', 'category', 'brand',
           'baseUnit', 'sellingUnit', 'casePack', 'packSize', 'wholesalePrice', 'mrp',
           'stockQuantity', 'minThreshold', 'photoUri', 'notes', 'status',
           'salesVelocity', 'hasVariants', 'variantsJson', 'addedDate',
@@ -361,7 +370,7 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'productCode', 'sku', 'barcode', 'name', 'category', 'brand',
+          'hubId', 'productCode', 'sku', 'barcode', 'name', 'category', 'brand',
           'baseUnit', 'sellingUnit', 'casePack', 'packSize', 'wholesalePrice', 'mrp',
           'stockQuantity', 'minThreshold', 'photoUri', 'notes', 'status',
           'salesVelocity', 'hasVariants', 'variantsJson', 'addedDate', 'updatedAt'
@@ -379,7 +388,7 @@ service cloud.firestore {
           'amount', 'paymentMethod', 'paymentDate', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'receiptCode', 'direction', 'partyId', 'partyCode',
+          'userId', 'hubId', 'receiptCode', 'direction', 'partyId', 'partyCode',
           'partyName', 'contactName', 'phone', 'invoiceRef', 'amount',
           'paymentMethod', 'referenceNumber', 'paymentDate', 'recordedBy',
           'note', 'createdAt', 'updatedAt'
@@ -391,7 +400,7 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'invoiceRef', 'referenceNumber', 'note', 'updatedAt'
+          'hubId', 'invoiceRef', 'referenceNumber', 'note', 'updatedAt'
         ]);
       allow delete: if isOwner(userId) && isValidId(paymentId);
     }
@@ -407,7 +416,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'supplierCode', 'supplierName', 'contactPerson', 'phone',
+          'userId', 'hubId', 'supplierCode', 'supplierName', 'contactPerson', 'phone',
           'location', 'category', 'billNumber', 'totalBilled', 'paidAmount',
           'billDate', 'dueDate', 'status', 'notes', 'createdAt', 'updatedAt'
         ]) &&
@@ -418,7 +427,7 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'supplierCode', 'supplierName', 'contactPerson', 'phone', 'location',
+          'hubId', 'supplierCode', 'supplierName', 'contactPerson', 'phone', 'location',
           'category', 'billNumber', 'totalBilled', 'paidAmount', 'billDate',
           'dueDate', 'status', 'notes', 'updatedAt'
         ]);
@@ -436,7 +445,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'supplierCode', 'name', 'category', 'contactPerson',
+          'userId', 'hubId', 'supplierCode', 'name', 'category', 'contactPerson',
           'contactRole', 'altContactPerson', 'phone', 'altPhone', 'email',
           'address', 'pinCode', 'mapsLink', 'latitude', 'longitude',
           'photoUri', 'gstin', 'kycVerified', 'creditTerms',
@@ -450,7 +459,7 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'supplierCode', 'name', 'category', 'contactPerson',
+          'hubId', 'supplierCode', 'name', 'category', 'contactPerson',
           'contactRole', 'altContactPerson', 'phone', 'altPhone', 'email',
           'address', 'pinCode', 'mapsLink', 'latitude', 'longitude',
           'photoUri', 'gstin', 'kycVerified', 'creditTerms',
@@ -470,7 +479,7 @@ service cloud.firestore {
           'isActive', 'stopOrderIds', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'name', 'vehicle', 'maxCrates', 'driverName',
+          'userId', 'hubId', 'name', 'vehicle', 'maxCrates', 'driverName',
           'driverPhone', 'dispatchWindow', 'stagingBay', 'colorIndex',
           'isActive', 'stopOrderIds', 'createdAt', 'updatedAt'
         ]) &&
@@ -481,7 +490,7 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'vehicle', 'maxCrates', 'driverName', 'driverPhone',
+          'hubId', 'name', 'vehicle', 'maxCrates', 'driverName', 'driverPhone',
           'dispatchWindow', 'stagingBay', 'colorIndex', 'isActive',
           'stopOrderIds', 'updatedAt'
         ]);

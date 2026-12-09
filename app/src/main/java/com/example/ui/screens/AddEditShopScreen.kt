@@ -53,8 +53,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -74,9 +72,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
 import com.example.data.model.RoutesCatalog
 import com.example.data.model.Shop
 import com.example.data.model.SnackCatalog
+import com.example.ui.components.HomelyDetailTopBar
 import com.example.ui.components.copyPickedImageToInternalStorage
 import com.example.ui.components.createCameraPhotoFile
 import com.example.ui.components.fetchCurrentDeviceLocation
@@ -100,6 +100,7 @@ fun AddEditShopScreen(
   isSaving: Boolean = false,
   onSaveShop: (shop: Shop, isOnline: Boolean) -> Unit,
   onBack: () -> Unit,
+  activeHubId: String = HubCatalog.DEFAULT_HUB_ID,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -114,7 +115,11 @@ fun AddEditShopScreen(
   var secondaryPhone by remember { mutableStateOf(existingShop?.secondaryPhone ?: "") }
   var address by remember { mutableStateOf(existingShop?.address ?: "") }
   var pinCode by remember { mutableStateOf(existingShop?.pinCode ?: "") }
-  var selectedRoute by remember { mutableStateOf(existingShop?.routeId ?: RoutesCatalog.R01_KANNUR_BANGALORE) }
+  var selectedRoute by remember {
+    mutableStateOf(
+      existingShop?.routeId ?: (availableRoutes.firstOrNull()?.id ?: RoutesCatalog.UNALLOCATED)
+    )
+  }
   var mapsLink by remember { mutableStateOf(existingShop?.mapsLink ?: "") }
   var note by remember { mutableStateOf(existingShop?.note ?: "") }
   var photoPath by remember { mutableStateOf(existingShop?.photoUri ?: "") }
@@ -348,6 +353,7 @@ fun AddEditShopScreen(
         }
 
         val newShop = (existingShop ?: Shop()).copy(
+          hubId = existingShop?.hubId?.takeIf { it.isNotBlank() } ?: activeHubId,
           shopCode = shopCode.trim(),
           name = shopName.trim().take(120),
           ownerName = ownerName.trim().take(100),
@@ -384,63 +390,31 @@ fun AddEditShopScreen(
     contentWindowInsets = WindowInsets.safeDrawing,
     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     topBar = {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        TopAppBar(
-          colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-          ),
-          navigationIcon = {
-            IconButton(onClick = handleBackNavigation) {
-              Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Go back")
-            }
-          },
-          title = {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.size(30.dp),
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    imageVector = Icons.Rounded.Storefront,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(18.dp),
-                  )
-                }
-              }
+      HomelyDetailTopBar(
+        title = if (existingShop == null) "Register Shop" else "Edit ${existingShop.shopCode}",
+        subtitle = "Shop Directory",
+        leadingIcon = Icons.Rounded.Storefront,
+        backContentDescription = "Go back",
+        onBack = handleBackNavigation,
+        actions = {
+          Surface(
+            color = MaterialTheme.colorScheme.secondary,
+            shape = CircleShape,
+            modifier = Modifier
+              .padding(end = 12.dp)
+              .size(34.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
               Text(
-                text = if (existingShop == null) "Register Shop" else "Edit ${existingShop.shopCode}",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                text = userInitials,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondary,
               )
             }
-          },
-          actions = {
-            Surface(
-              color = MaterialTheme.colorScheme.secondary,
-              shape = CircleShape,
-              modifier = Modifier
-                .padding(end = 12.dp)
-                .size(34.dp),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Text(
-                  text = userInitials,
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSecondary,
-                )
-              }
-            }
-          },
-        )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-      }
+          }
+        },
+      )
     },
     bottomBar = {
       Surface(

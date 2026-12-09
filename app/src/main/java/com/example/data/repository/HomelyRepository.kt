@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.data.model.CatalogProduct
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
 import com.example.data.model.InquiryStatus
 import com.example.data.model.OperationsMeta
 import com.example.data.model.OrderRecord
@@ -256,16 +257,22 @@ class HomelyRepository(
     )
   }
 
-  override fun observeMeta(userId: String): Flow<OperationsMeta?> = flow {
-    val path = "users/$userId/meta/summary"
+  override fun observeMeta(userId: String): Flow<OperationsMeta?> =
+    observeMetaForHub(userId, HubCatalog.DEFAULT_HUB_ID)
+
+  override fun observeMetaForHub(userId: String, hubId: String): Flow<OperationsMeta?> = flow {
+    val cleanHubId = HubCatalog.normalizeHubId(hubId)
+    val docId = HubCatalog.metaDocId(cleanHubId)
+    val path = "users/$userId/meta/$docId"
     emitAll(
       db.collection("users")
         .document(userId)
         .collection("meta")
-        .document("summary")
+        .document(docId)
         .snapshots()
         .map { snapshot ->
           snapshot.toObject(OperationsMeta::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            ?.let { meta -> meta.copy(hubId = HubCatalog.normalizeHubId(meta.hubId.ifBlank { cleanHubId })) }
         }
         .catch { error ->
           val firestoreError = generateSequence(error) { it.cause }
@@ -303,8 +310,11 @@ class HomelyRepository(
       val safeLatitude = shop.latitude.takeIf { it.isFinite() } ?: 0.0
       val safeLongitude = shop.longitude.takeIf { it.isFinite() } ?: 0.0
 
+      val cleanHubId = HubCatalog.normalizeHubId(shop.hubId)
+
       val createMap = mapOf(
         "userId" to uid,
+        "hubId" to cleanHubId,
         "shopCode" to shop.shopCode.trim(),
         "name" to shop.name.trim(),
         "ownerName" to shop.ownerName.trim(),
@@ -331,6 +341,7 @@ class HomelyRepository(
       )
 
       val updateMap = mapOf(
+        "hubId" to cleanHubId,
         "shopCode" to shop.shopCode.trim(),
         "name" to shop.name.trim(),
         "ownerName" to shop.ownerName.trim(),
@@ -552,6 +563,7 @@ class HomelyRepository(
       ?: emptyList()
     return DeliveryRoute(
       id = doc.id,
+      hubId = HubCatalog.normalizeHubId(doc.getString("hubId")),
       name = name,
       vehicle = doc.getString("vehicle")?.trim().orEmpty(),
       maxCrates = (doc.get("maxCrates") as? Number)?.toInt()?.coerceIn(1, 500) ?: 35,
@@ -571,6 +583,7 @@ class HomelyRepository(
     includeCreatedAt: Boolean,
   ): Map<String, Any> {
     val map = mutableMapOf<String, Any>(
+      "hubId" to HubCatalog.normalizeHubId(route.hubId),
       "name" to route.name.trim().ifBlank { "Delivery Route" }.take(120),
       "vehicle" to route.vehicle.trim().take(120),
       "maxCrates" to route.maxCrates.coerceIn(1, 500),
@@ -759,6 +772,7 @@ class HomelyRepository(
       itemsSummary = itemsSummary,
       orderDate = today,
       note = note,
+      hubId = HubCatalog.normalizeHubId(shop.hubId),
     )
   }
 
@@ -776,6 +790,7 @@ class HomelyRepository(
     orderDate: String,
     note: String,
     awaitServerAck: Boolean = false,
+    hubId: String = HubCatalog.DEFAULT_HUB_ID,
   ): Result<String> {
     var pathForLog = "users/unknown/orders"
     val waitMs = if (awaitServerAck) SERVER_ACK_TIMEOUT_MS else OFFLINE_WRITE_GRACE_MS
@@ -790,6 +805,7 @@ class HomelyRepository(
       val today = todayString()
       val payload = mapOf(
         "userId" to uid,
+        "hubId" to HubCatalog.normalizeHubId(hubId),
         "orderCode" to orderCode,
         "shopId" to safeShopId,
         "shopCode" to shopCode,
@@ -1030,6 +1046,7 @@ class HomelyRepository(
         if (e.code == FirebaseFirestoreException.Code.NOT_FOUND && fallbackStock != null) {
           val createMap = mapOf(
             "userId" to uid,
+            "hubId" to HubCatalog.normalizeHubId(fallbackStock.hubId),
             "productCode" to fallbackStock.productCode.trim().ifBlank { "STK-001" }.take(32),
             "productName" to fallbackStock.productName.trim().ifBlank { "Stock Item" }.take(100),
             "packSize" to fallbackStock.packSize.trim().ifBlank { "100g" }.take(32),
@@ -1109,8 +1126,11 @@ class HomelyRepository(
       pathForLog = docRef.path
       val today = todayString()
 
+      val cleanHubId = HubCatalog.normalizeHubId(product.hubId)
+
       val createMap = mapOf(
         "userId" to uid,
+        "hubId" to cleanHubId,
         "productCode" to product.productCode.trim().take(32),
         "sku" to product.sku.trim().take(40),
         "barcode" to product.barcode.trim().take(64),
@@ -1137,6 +1157,7 @@ class HomelyRepository(
       )
 
       val updateMap = mapOf(
+        "hubId" to cleanHubId,
         "productCode" to product.productCode.trim().take(32),
         "sku" to product.sku.trim().take(40),
         "barcode" to product.barcode.trim().take(64),
@@ -1312,6 +1333,7 @@ class HomelyRepository(
 
   private fun productPayloadMap(uid: String, prod: Product): Map<String, Any> = mapOf(
     "userId" to uid,
+    "hubId" to HubCatalog.normalizeHubId(prod.hubId),
     "productCode" to prod.productCode,
     "sku" to prod.sku,
     "barcode" to prod.barcode,
@@ -1339,6 +1361,7 @@ class HomelyRepository(
 
   private fun paymentPayloadMap(uid: String, payment: PaymentTransaction, today: String): Map<String, Any> = mapOf(
     "userId" to uid,
+    "hubId" to HubCatalog.normalizeHubId(payment.hubId),
     "receiptCode" to payment.receiptCode.trim().take(40),
     "direction" to payment.direction,
     "partyId" to payment.partyId.trim().take(128),
@@ -1359,6 +1382,7 @@ class HomelyRepository(
 
   private fun supplierBillPayloadMap(uid: String, bill: SupplierBill, today: String): Map<String, Any> = mapOf(
     "userId" to uid,
+    "hubId" to HubCatalog.normalizeHubId(bill.hubId),
     "supplierCode" to bill.supplierCode.trim().take(32),
     "supplierName" to bill.supplierName.trim().take(140),
     "contactPerson" to bill.contactPerson.trim().take(100),
@@ -1497,6 +1521,7 @@ class HomelyRepository(
       )
       val createMap = supplierBillPayloadMap(uid, normalized, today)
       val updateMap = mapOf(
+        "hubId" to HubCatalog.normalizeHubId(normalized.hubId),
         "supplierCode" to normalized.supplierCode.trim().take(32),
         "supplierName" to normalized.supplierName.trim().take(140),
         "contactPerson" to normalized.contactPerson.trim().take(100),
@@ -1598,6 +1623,7 @@ class HomelyRepository(
 
   private fun supplierPayloadMap(uid: String, supplier: Supplier, today: String): Map<String, Any> = mapOf(
     "userId" to uid,
+    "hubId" to HubCatalog.normalizeHubId(supplier.hubId),
     "supplierCode" to supplier.supplierCode.trim().ifBlank { "SUP-000001" }.take(32),
     "name" to supplier.name.trim().ifBlank { "Supplier" }.take(140),
     "category" to supplier.category.trim().ifBlank { "Wholesale Staples & Grains" }.take(80),
@@ -1648,6 +1674,7 @@ class HomelyRepository(
       val today = todayString()
       val createMap = supplierPayloadMap(uid, supplier, today)
       val updateMap = mapOf(
+        "hubId" to HubCatalog.normalizeHubId(supplier.hubId),
         "supplierCode" to supplier.supplierCode.trim().ifBlank { "SUP-000001" }.take(32),
         "name" to supplier.name.trim().ifBlank { "Supplier" }.take(140),
         "category" to supplier.category.trim().ifBlank { "Wholesale Staples & Grains" }.take(80),
@@ -1871,6 +1898,7 @@ class HomelyRepository(
         metaDocRef,
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "shopRegTarget" to 10,
           "vehiclesToDispatch" to 3,
           "vehiclesOnRoad" to 2,
@@ -1888,6 +1916,7 @@ class HomelyRepository(
       val starterShops = listOf(
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "shopCode" to "SHP-101",
           "name" to "Malabar Heritage Bakery",
           "ownerName" to "Suresh Nair",
@@ -1912,6 +1941,7 @@ class HomelyRepository(
         ),
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "shopCode" to "SHP-102",
           "name" to "Kaveri Super Mart",
           "ownerName" to "Prakash Shetty",
@@ -1936,6 +1966,7 @@ class HomelyRepository(
         ),
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "shopCode" to "SHP-103",
           "name" to "Calicut Spice & Bakes",
           "ownerName" to "Faisal Rahman",
@@ -1960,6 +1991,7 @@ class HomelyRepository(
         ),
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "shopCode" to "SHP-104",
           "name" to "Deccan Fresh Corner",
           "ownerName" to "Anand Kulkarni",
@@ -1984,6 +2016,7 @@ class HomelyRepository(
         ),
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "shopCode" to "SHP-105",
           "name" to "Thalassery Chips Centre",
           "ownerName" to "Meera Krishnan",
@@ -2008,6 +2041,7 @@ class HomelyRepository(
         ),
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "shopCode" to "SHP-106",
           "name" to "Green Valley Provision",
           "ownerName" to "Ramesh Gowda",
@@ -2042,6 +2076,7 @@ class HomelyRepository(
       val starterOrders = listOf(
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "orderCode" to "ORD-2041",
           "shopId" to shopIds[2],
           "shopCode" to "SHP-103",
@@ -2058,6 +2093,7 @@ class HomelyRepository(
         ),
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "orderCode" to "ORD-2040",
           "shopId" to shopIds[0],
           "shopCode" to "SHP-101",
@@ -2074,6 +2110,7 @@ class HomelyRepository(
         ),
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "orderCode" to "ORD-2039",
           "shopId" to shopIds[1],
           "shopCode" to "SHP-102",
@@ -2090,6 +2127,7 @@ class HomelyRepository(
         ),
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "orderCode" to "ORD-2035",
           "shopId" to shopIds[3],
           "shopCode" to "SHP-104",
@@ -2106,6 +2144,7 @@ class HomelyRepository(
         ),
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "orderCode" to "ORD-2032",
           "shopId" to shopIds[4],
           "shopCode" to "SHP-105",
@@ -2130,6 +2169,7 @@ class HomelyRepository(
       val starterStocks = listOf(
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "productCode" to "BC100",
           "productName" to "Banana Chips",
           "packSize" to "100g",
@@ -2142,6 +2182,7 @@ class HomelyRepository(
         ),
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "productCode" to "JB200",
           "productName" to "Jaggery Banana",
           "packSize" to "200g",
@@ -2154,6 +2195,7 @@ class HomelyRepository(
         ),
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "productCode" to "MX500",
           "productName" to "Kerala Spicy Mixture",
           "packSize" to "500g",
@@ -2166,6 +2208,7 @@ class HomelyRepository(
         ),
         mapOf(
           "userId" to uid,
+          "hubId" to HubCatalog.DEFAULT_HUB_ID,
           "productCode" to "TP200",
           "productName" to "Tapioca Chips",
           "packSize" to "200g",

@@ -59,8 +59,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -72,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -104,6 +103,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CatalogProduct
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
 import com.example.data.model.OrderRecord
 import com.example.data.model.OrderStatus
 import com.example.data.model.Product
@@ -112,7 +112,10 @@ import com.example.data.model.Shop
 import com.example.data.model.SnackCatalog
 import com.example.data.model.StockAlertHelper
 import com.example.data.model.StockItem
+import com.example.ui.components.HomelyHeaderIconButton
+import com.example.ui.components.HomelyModuleTopBar
 import com.example.ui.components.StandardCompactSearchBar
+import com.example.ui.components.StandardFilterChip
 import com.example.ui.components.StandardRouteDropdown
 import com.example.ui.theme.RouteColorDot
 import com.example.ui.theme.RouteColorPalette
@@ -151,10 +154,21 @@ fun PackingScreen(
   onMarkOrderStockPending: ((orderId: String, shopName: String, reason: String) -> Unit)? = null,
   onClearOrderStockPending: ((orderId: String, shopName: String) -> Unit)? = null,
   products: List<Product> = emptyList(),
+  activeHubId: String = HubCatalog.DEFAULT_HUB_ID,
+  activeHubName: String = HubCatalog.DEFAULT_HUB_NAME,
+  onOpenHubSwitcher: () -> Unit = {},
+  pendingQueueCount: Int = 0,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   var selectedRouteId by rememberSaveable { mutableStateOf(RoutesCatalog.ALL) }
+  var lastHubId by remember { mutableStateOf(activeHubId) }
+  LaunchedEffect(activeHubId) {
+    if (lastHubId != activeHubId) {
+      lastHubId = activeHubId
+      selectedRouteId = RoutesCatalog.ALL
+    }
+  }
   var searchQuery by remember { mutableStateOf("") }
   var statusFilter by rememberSaveable { mutableStateOf(PackingStatusFilter.PENDING) }
   var reverseLoadOrder by rememberSaveable { mutableStateOf(false) }
@@ -380,75 +394,37 @@ fun PackingScreen(
     ) {
       // 1. Scrollable Top Bar + Route Filter
       item(key = "packing_top_header") {
-        Surface(
-          color = MaterialTheme.colorScheme.surface,
-          tonalElevation = 0.dp,
-          shadowElevation = 1.dp,
-          modifier = Modifier.fillMaxWidth(),
+        HomelyModuleTopBar(
+          title = "Packing List",
+          hubName = activeHubName,
+          onHubClick = onOpenHubSwitcher,
+          hubTestTag = "packing_hub_pill",
+          subtitle = routeSubtitle,
+          onSyncClick = onOpenSyncServers,
+          syncTestTag = "packing_sync_button",
+          syncContentDescription = "Sync and Server Settings",
+          pendingSyncCount = pendingQueueCount,
+          extraActions = {
+            HomelyHeaderIconButton(
+              icon = Icons.Rounded.Print,
+              contentDescription = "Print, export, or save packing dispatch",
+              onClick = { showPrintOptionsSheet = true },
+              modifier = Modifier.testTag("packing_header_print_button"),
+            )
+            HomelyHeaderIconButton(
+              icon = Icons.Rounded.Share,
+              contentDescription = "Share or export Word and Excel dispatch sheets",
+              onClick = { showPrintOptionsSheet = true },
+              modifier = Modifier.testTag("packing_header_share_button"),
+            )
+          },
         ) {
-          Column(modifier = Modifier.fillMaxWidth()) {
-            Column(
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-              verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = "Packing List",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  Text(
-                    text = routeSubtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-
-                Row(
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  HeaderCircleIconButton(
-                    icon = Icons.Rounded.Print,
-                    contentDescription = "Print, export, or save packing dispatch",
-                    onClick = { showPrintOptionsSheet = true },
-                    modifier = Modifier.testTag("packing_header_print_button"),
-                  )
-                  HeaderCircleIconButton(
-                    icon = Icons.Rounded.Share,
-                    contentDescription = "Share or export Word and Excel dispatch sheets",
-                    onClick = { showPrintOptionsSheet = true },
-                    modifier = Modifier.testTag("packing_header_share_button"),
-                  )
-                  HeaderCircleIconButton(
-                    icon = Icons.Rounded.Sync,
-                    contentDescription = "Sync and Server Settings",
-                    onClick = onOpenSyncServers,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.testTag("packing_sync_button"),
-                  )
-                }
-              }
-
-              StandardRouteDropdown(
-                selectedRoute = selectedRouteId,
-                routes = routes,
-                onRouteSelected = { selectedRouteId = it },
-                fieldTestTag = "packing_route_filter",
-              )
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-          }
+          StandardRouteDropdown(
+            selectedRoute = selectedRouteId,
+            routes = routes,
+            onRouteSelected = { selectedRouteId = it },
+            fieldTestTag = "packing_route_filter",
+          )
         }
       }
 
@@ -512,74 +488,28 @@ fun PackingScreen(
                     PackingStatusFilter.STOCK_HOLD -> stockPendingCount
                     PackingStatusFilter.PACKED -> packedCount
                   }
-                  val selected = statusFilter == filter
-                  FilterChip(
-                    selected = selected,
+                  StandardFilterChip(
+                    label = "${filter.label} ($count)",
+                    selected = statusFilter == filter,
                     onClick = { statusFilter = filter },
-                    colors = FilterChipDefaults.filterChipColors(
-                      selectedContainerColor = if (filter == PackingStatusFilter.STOCK_HOLD) {
-                        MaterialTheme.semanticColors.warning
-                      } else {
-                        MaterialTheme.colorScheme.primary
-                      },
-                      selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                      containerColor = MaterialTheme.colorScheme.surface,
-                      labelColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                      enabled = true,
-                      selected = selected,
-                      borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                      selectedBorderColor = if (filter == PackingStatusFilter.STOCK_HOLD) {
-                        MaterialTheme.semanticColors.warning
-                      } else {
-                        MaterialTheme.colorScheme.primary
-                      },
-                    ),
-                    label = {
-                      Text(
-                        text = "${filter.label} ($count)",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                      )
+                    selectedContainerColor = if (filter == PackingStatusFilter.STOCK_HOLD) {
+                      MaterialTheme.semanticColors.warning
+                    } else {
+                      MaterialTheme.colorScheme.primary
                     },
-                    modifier = Modifier
-                      .height(32.dp)
-                      .testTag("packing_filter_${filter.name.lowercase()}"),
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("packing_filter_${filter.name.lowercase()}"),
                   )
                 }
 
-                FilterChip(
+                StandardFilterChip(
+                  label = if (reverseLoadOrder) "Reverse Load" else "Stop #1 First",
                   selected = reverseLoadOrder,
                   onClick = { reverseLoadOrder = !reverseLoadOrder },
-                  leadingIcon = {
-                    Icon(
-                      imageVector = Icons.Rounded.SwapVert,
-                      contentDescription = null,
-                      modifier = Modifier.size(14.dp),
-                    )
-                  },
-                  colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                  ),
-                  border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = reverseLoadOrder,
-                    borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                  ),
-                  label = {
-                    Text(
-                      text = if (reverseLoadOrder) "Reverse Load" else "Stop #1 First",
-                      style = MaterialTheme.typography.labelSmall,
-                      fontWeight = FontWeight.SemiBold,
-                    )
-                  },
-                  modifier = Modifier
-                    .height(32.dp)
-                    .testTag("packing_order_toggle"),
+                  leadingIcon = Icons.Rounded.SwapVert,
+                  selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                  selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  modifier = Modifier.testTag("packing_order_toggle"),
                 )
               }
             }
@@ -1809,19 +1739,14 @@ private fun MarkStockPendingDialog(
             val stockQty = stockByCode[item.productCode.uppercase()]
             val isShort = stockQty != null && stockQty < item.quantity
             val selected = selectedCodes[item.productCode] == true
-            FilterChip(
+            StandardFilterChip(
+              label = if (isShort) {
+                "${item.productCode} (Stock $stockQty/${item.quantity})"
+              } else {
+                "${item.productCode} (${item.quantity} pk)"
+              },
               selected = selected,
               onClick = { selectedCodes[item.productCode] = !selected },
-              label = {
-                Text(
-                  text = if (isShort) {
-                    "${item.productCode} (Stock $stockQty/${item.quantity})"
-                  } else {
-                    "${item.productCode} (${item.quantity} pk)"
-                  },
-                  style = MaterialTheme.typography.labelSmall,
-                )
-              },
               modifier = Modifier.testTag("packing_stock_chip_${item.productCode}"),
             )
           }
@@ -1862,34 +1787,6 @@ private fun MarkStockPendingDialog(
           Text("Mark Pending & Next")
         }
       }
-    }
-  }
-}
-
-@Composable
-private fun HeaderCircleIconButton(
-  icon: ImageVector,
-  contentDescription: String,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-  tint: Color = MaterialTheme.colorScheme.onSurface,
-) {
-  Surface(
-    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-    shape = CircleShape,
-    modifier = modifier
-      .minimumInteractiveComponentSize()
-      .size(36.dp)
-      .clip(CircleShape)
-      .clickable(onClick = onClick),
-  ) {
-    Box(contentAlignment = Alignment.Center) {
-      Icon(
-        imageVector = icon,
-        contentDescription = contentDescription,
-        tint = tint,
-        modifier = Modifier.size(19.dp),
-      )
     }
   }
 }
@@ -2272,7 +2169,7 @@ private fun EmptyPackingStateCard(
   clearButtonLabel: String = "Reset Filters",
 ) {
   Card(
-    shape = RoundedCornerShape(14.dp),
+    shape = RoundedCornerShape(16.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
@@ -2281,25 +2178,39 @@ private fun EmptyPackingStateCard(
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(20.dp),
+        .padding(24.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Icon(
-        imageVector = if (allPendingComplete) Icons.Rounded.CheckCircle else Icons.Rounded.Inventory2,
-        contentDescription = null,
-        tint = if (allPendingComplete) MaterialTheme.semanticColors.success else MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(30.dp),
-      )
+      Surface(
+        color = if (allPendingComplete) {
+          MaterialTheme.semanticColors.successContainer.copy(alpha = 0.85f)
+        } else {
+          MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+        },
+        shape = CircleShape,
+        modifier = Modifier.size(52.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = if (allPendingComplete) Icons.Rounded.CheckCircle else Icons.Rounded.Inventory2,
+            contentDescription = null,
+            tint = if (allPendingComplete) MaterialTheme.semanticColors.success else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(26.dp),
+          )
+        }
+      }
+      Spacer(modifier = Modifier.height(2.dp))
       Text(
         text = when {
           allPendingComplete -> "All pending orders are packed"
           hasOrders -> "No shop orders match your filter"
           else -> "No orders queued on this route"
         },
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
       )
       Text(
         text = if (allPendingComplete) {
@@ -2309,7 +2220,9 @@ private fun EmptyPackingStateCard(
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
       )
+      Spacer(modifier = Modifier.height(4.dp))
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onClearFilters != null) {
           Button(onClick = onClearFilters, shape = RoundedCornerShape(10.dp)) {

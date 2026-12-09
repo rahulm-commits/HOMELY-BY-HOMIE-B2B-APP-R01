@@ -27,7 +27,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     PendingSupplierEntity::class,
     PendingRouteEntity::class,
   ],
-  version = 9,
+  version = 10,
   exportSchema = false,
 )
 abstract class HomelyDatabase : RoomDatabase() {
@@ -424,6 +424,80 @@ abstract class HomelyDatabase : RoomDatabase() {
       }
     }
 
+    val MIGRATION_9_10 = object : Migration(9, 10) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        val tablesWithHubId = listOf(
+          "delivery_routes",
+          "pending_shops",
+          "cached_shops",
+          "pending_orders",
+          "cached_orders",
+          "cached_stocks",
+          "pending_stock_updates",
+          "cached_products",
+          "pending_products",
+          "cached_payments",
+          "pending_payments",
+          "cached_supplier_bills",
+          "pending_supplier_bills",
+          "cached_suppliers",
+          "pending_suppliers",
+          "pending_routes",
+        )
+        tablesWithHubId.forEach { table ->
+          db.execSQL(
+            "ALTER TABLE `$table` ADD COLUMN `hubId` TEXT NOT NULL DEFAULT 'hub_kochi_central'"
+          )
+        }
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS `cached_meta_new` (
+            `cacheKey` TEXT NOT NULL,
+            `userId` TEXT NOT NULL,
+            `hubId` TEXT NOT NULL,
+            `shopRegTarget` INTEGER NOT NULL,
+            `vehiclesToDispatch` INTEGER NOT NULL,
+            `vehiclesOnRoad` INTEGER NOT NULL,
+            `returnsCollected` INTEGER NOT NULL,
+            `toCollectAmount` REAL NOT NULL,
+            `toCollectShops` INTEGER NOT NULL,
+            `toSuppliersAmount` REAL NOT NULL,
+            `toSuppliersCount` INTEGER NOT NULL,
+            `seeded` INTEGER NOT NULL,
+            `updatedAtMillis` INTEGER NOT NULL,
+            PRIMARY KEY(`cacheKey`)
+          )
+          """.trimIndent()
+        )
+        db.execSQL(
+          """
+          INSERT INTO `cached_meta_new` (
+            `cacheKey`, `userId`, `hubId`, `shopRegTarget`, `vehiclesToDispatch`,
+            `vehiclesOnRoad`, `returnsCollected`, `toCollectAmount`, `toCollectShops`,
+            `toSuppliersAmount`, `toSuppliersCount`, `seeded`, `updatedAtMillis`
+          )
+          SELECT
+            `userId` || '__hub_kochi_central',
+            `userId`,
+            'hub_kochi_central',
+            `shopRegTarget`,
+            `vehiclesToDispatch`,
+            `vehiclesOnRoad`,
+            `returnsCollected`,
+            `toCollectAmount`,
+            `toCollectShops`,
+            `toSuppliersAmount`,
+            `toSuppliersCount`,
+            `seeded`,
+            `updatedAtMillis`
+          FROM `cached_meta`
+          """.trimIndent()
+        )
+        db.execSQL("DROP TABLE `cached_meta`")
+        db.execSQL("ALTER TABLE `cached_meta_new` RENAME TO `cached_meta`")
+      }
+    }
+
     fun getInstance(context: Context): HomelyDatabase {
       return INSTANCE ?: synchronized(this) {
         INSTANCE ?: Room.databaseBuilder(
@@ -440,6 +514,7 @@ abstract class HomelyDatabase : RoomDatabase() {
             MIGRATION_6_7,
             MIGRATION_7_8,
             MIGRATION_8_9,
+            MIGRATION_9_10,
           )
           .build()
           .also { INSTANCE = it }

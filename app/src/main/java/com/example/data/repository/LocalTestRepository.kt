@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import com.example.data.model.CatalogProduct
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
 import com.example.data.model.InquiryStatus
 import com.example.data.model.OperationsMeta
 import com.example.data.model.OrderRecord
@@ -28,6 +29,7 @@ import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
 /**
@@ -416,6 +418,11 @@ class LocalTestRepository : HomelyDataSource {
 
   override fun observeMeta(userId: String): Flow<OperationsMeta?> = metaFlow.asStateFlow()
 
+  override fun observeMetaForHub(userId: String, hubId: String): Flow<OperationsMeta?> =
+    metaFlow.asStateFlow().map { meta ->
+      if (HubCatalog.normalizeHubId(hubId) == HubCatalog.DEFAULT_HUB_ID) meta else null
+    }
+
   override fun observeRoutes(): Flow<List<DeliveryRoute>> = routesFlow.asStateFlow()
 
   override suspend fun seedStarterDataIfNeeded(): Result<Unit> = Result.success(Unit)
@@ -423,12 +430,13 @@ class LocalTestRepository : HomelyDataSource {
   override suspend fun seedRoutesIfNeeded(): Result<Unit> = Result.success(Unit)
 
   override suspend fun saveRoute(route: DeliveryRoute): Result<Unit> {
+    val cleanRoute = route.copy(hubId = HubCatalog.normalizeHubId(route.hubId))
     routesFlow.update { current ->
-      val idx = current.indexOfFirst { it.id == route.id }
+      val idx = current.indexOfFirst { it.id == cleanRoute.id }
       if (idx >= 0) {
-        current.toMutableList().apply { set(idx, route) }
+        current.toMutableList().apply { set(idx, cleanRoute) }
       } else {
-        current + route
+        current + cleanRoute
       }
     }
     return Result.success(Unit)
@@ -448,6 +456,7 @@ class LocalTestRepository : HomelyDataSource {
     val saved = shop.copy(
       id = targetId,
       userId = LOCAL_UID,
+      hubId = HubCatalog.normalizeHubId(shop.hubId),
       enquiryDate = shop.enquiryDate.ifBlank { today },
       callDate = shop.callDate.ifBlank { today },
       lastCallDate = shop.lastCallDate.ifBlank { today },
@@ -514,6 +523,7 @@ class LocalTestRepository : HomelyDataSource {
     val newOrder = OrderRecord(
       id = orderId,
       userId = LOCAL_UID,
+      hubId = HubCatalog.normalizeHubId(shop.hubId),
       orderCode = orderCode,
       shopId = shop.id,
       shopCode = shop.shopCode,
@@ -653,6 +663,7 @@ class LocalTestRepository : HomelyDataSource {
     val saved = product.copy(
       id = targetId,
       userId = LOCAL_UID,
+      hubId = HubCatalog.normalizeHubId(product.hubId),
       addedDate = product.addedDate.ifBlank { today },
       createdAt = product.createdAt ?: Timestamp.now(),
       updatedAt = Timestamp.now(),
@@ -695,6 +706,7 @@ class LocalTestRepository : HomelyDataSource {
     val saved = payment.copy(
       id = targetId,
       userId = LOCAL_UID,
+      hubId = HubCatalog.normalizeHubId(payment.hubId),
       receiptCode = payment.receiptCode.ifBlank {
         val prefix = if (payment.direction == PaymentDirection.PAY_SUPPLIER) "PAYOUT" else "RCPT"
         "$prefix-2026-${(System.currentTimeMillis() % 9000 + 1000)}"
@@ -743,6 +755,7 @@ class LocalTestRepository : HomelyDataSource {
     val saved = bill.copy(
       id = targetId,
       userId = LOCAL_UID,
+      hubId = HubCatalog.normalizeHubId(bill.hubId),
       billDate = bill.billDate.ifBlank { today },
       dueDate = bill.dueDate.ifBlank { daysOffsetString(7) },
       status = computedStatus,
@@ -766,6 +779,7 @@ class LocalTestRepository : HomelyDataSource {
     val saved = supplier.copy(
       id = targetId,
       userId = LOCAL_UID,
+      hubId = HubCatalog.normalizeHubId(supplier.hubId),
       addedDate = supplier.addedDate.ifBlank { today },
       addedBy = supplier.addedBy.ifBlank { "Local Tester" },
       createdAt = supplier.createdAt ?: Timestamp.now(),

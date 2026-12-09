@@ -32,7 +32,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,7 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.DeliveryRoute
 import com.example.data.model.RoutesCatalog
-import androidx.compose.material3.FilterChipDefaults
+import com.example.ui.components.StandardEmptyStateCard
+import com.example.ui.components.StandardFilterChip
 import com.example.ui.theme.RouteColorDot
 import com.example.ui.theme.RouteColorPalette
 import com.example.ui.theme.semanticColors
@@ -218,67 +218,20 @@ fun ShopSlipsTabPanel(
           SlipFilterMode.PENDING -> pendingCount
         }
         val selected = filterMode == mode
-        FilterChip(
+        StandardFilterChip(
+          label = "${mode.label} ($count)",
           selected = selected,
           onClick = { filterMode = mode },
-          colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MaterialTheme.colorScheme.primary,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-            containerColor = MaterialTheme.colorScheme.surface,
-            labelColor = MaterialTheme.colorScheme.onSurface,
-          ),
-          border = FilterChipDefaults.filterChipBorder(
-            enabled = true,
-            selected = selected,
-            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-            selectedBorderColor = MaterialTheme.colorScheme.primary,
-          ),
-          label = {
-            Text(
-              text = "${mode.label} ($count)",
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-            )
-          },
-          modifier = Modifier.height(34.dp),
         )
       }
     }
 
     if (visibleSlips.isEmpty()) {
-      Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(20.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Inventory2,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(28.dp),
-          )
-          Text(
-            text = "No packing slips match this route or filter",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-          Text(
-            text = "Switch route filter above or confirm shop orders first.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-      }
+      StandardEmptyStateCard(
+        icon = Icons.Rounded.Inventory2,
+        title = "No packing slips match this route or filter",
+        subtitle = "Switch route filter above or confirm shop orders first.",
+      )
     } else {
       val assignedSlips = visibleSlips.filter { it.isAssignedToRoute }
       val unassignedSlips = visibleSlips.filter { !it.isAssignedToRoute }

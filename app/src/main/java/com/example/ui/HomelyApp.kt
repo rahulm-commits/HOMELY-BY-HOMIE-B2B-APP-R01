@@ -61,6 +61,7 @@ import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOutUser
 import com.example.ui.components.AppDestination
 import com.example.ui.components.HomelyBottomBar
+import com.example.ui.components.HubSwitcherDialog
 import com.example.ui.components.isNetworkAvailable
 import com.example.ui.datamanagement.DmcMainScreen
 import com.example.ui.datamanagement.DmcViewModel
@@ -205,6 +206,8 @@ private fun AuthenticatedAppShell(
   val suppliersState by viewModel.suppliersState.collectAsStateWithLifecycle()
   val metaState by viewModel.metaState.collectAsStateWithLifecycle()
   val routesList by viewModel.routesState.collectAsStateWithLifecycle()
+  val hubsList by viewModel.hubsState.collectAsStateWithLifecycle()
+  val activeHub by viewModel.activeHub.collectAsStateWithLifecycle()
   val serverSettings by viewModel.serverSettings.collectAsStateWithLifecycle()
   val pendingShops by viewModel.pendingShops.collectAsStateWithLifecycle()
   val pendingOrders by viewModel.pendingOrders.collectAsStateWithLifecycle()
@@ -286,6 +289,18 @@ private fun AuthenticatedAppShell(
   var routesHavePendingStopOrder by remember { mutableStateOf(false) }
   var routeLeavePromptTrigger by remember { mutableIntStateOf(0) }
   var pendingRouteExitNavigation by remember { mutableStateOf<(() -> Unit)?>(null) }
+  var showHubSwitcher by remember { mutableStateOf(false) }
+
+  if (showHubSwitcher) {
+    HubSwitcherDialog(
+      hubs = hubsList,
+      activeHub = activeHub,
+      onSelectHub = { hubId -> viewModel.selectHub(hubId) },
+      onSaveHub = { hub -> viewModel.saveHub(hub) },
+      onDeleteHub = { hubId -> viewModel.deleteHub(hubId) },
+      onDismiss = { showHubSwitcher = false },
+    )
+  }
 
   LaunchedEffect(currentTab) {
     if (currentTab != AppDestination.ROUTES) {
@@ -426,6 +441,8 @@ private fun AuthenticatedAppShell(
                   onAddProductClick = {
                     navController.navigate("add_edit_product")
                   },
+                  activeHub = activeHub,
+                  onOpenHubSwitcher = { showHubSwitcher = true },
                 )
 
                 AppDestination.SHOPS -> ShopListScreen(
@@ -445,6 +462,8 @@ private fun AuthenticatedAppShell(
                   onChangeShopStatus = { shopId, status, label ->
                     viewModel.updateShopStatus(shopId, status, label)
                   },
+                  activeHubName = activeHub.name,
+                  onOpenHubSwitcher = { showHubSwitcher = true },
                 )
 
                 AppDestination.ORDERS -> OrderScreen(
@@ -463,6 +482,12 @@ private fun AuthenticatedAppShell(
                   onMarkInquiryStatus = { shopId, status, label ->
                     viewModel.updateShopInquiryStatus(shopId, status, label)
                   },
+                  pendingQueueCount = pendingUploadCount,
+                  onOpenSyncServers = {
+                    navController.navigate(ROUTE_SYNC_SERVERS)
+                  },
+                  activeHubName = activeHub.name,
+                  onOpenHubSwitcher = { showHubSwitcher = true },
                 )
 
                 AppDestination.ROUTES -> RoutePlanScreen(
@@ -492,6 +517,9 @@ private fun AuthenticatedAppShell(
                   onPendingLeaveCancelled = {
                     pendingRouteExitNavigation = null
                   },
+                  activeHub = activeHub,
+                  onOpenHubSwitcher = { showHubSwitcher = true },
+                  pendingQueueCount = pendingUploadCount,
                 )
 
                 AppDestination.PACKING -> {
@@ -542,6 +570,10 @@ private fun AuthenticatedAppShell(
                     onClearOrderStockPending = { orderId, shopName ->
                       viewModel.clearOrderStockPending(orderId, shopName)
                     },
+                    activeHubId = activeHub.id,
+                    activeHubName = activeHub.name,
+                    onOpenHubSwitcher = { showHubSwitcher = true },
+                    pendingQueueCount = pendingUploadCount,
                   )
                 }
 
@@ -566,6 +598,8 @@ private fun AuthenticatedAppShell(
                   onSaveRoute = { route, msg ->
                     viewModel.saveRoute(route, msg)
                   },
+                  activeHub = activeHub,
+                  onOpenHubSwitcher = { showHubSwitcher = true },
                 )
 
                 AppDestination.PRODUCTS -> ProductsScreen(
@@ -586,6 +620,8 @@ private fun AuthenticatedAppShell(
                   onUpdateProductStock = { productId, newQty, name ->
                     viewModel.updateProductStock(productId, newQty, name)
                   },
+                  activeHubName = activeHub.name,
+                  onOpenHubSwitcher = { showHubSwitcher = true },
                 )
 
                 AppDestination.PAYMENTS -> PaymentsScreen(
@@ -607,6 +643,8 @@ private fun AuthenticatedAppShell(
                   onOpenSyncServers = {
                     navController.navigate(ROUTE_SYNC_SERVERS)
                   },
+                  activeHubName = activeHub.name,
+                  onOpenHubSwitcher = { showHubSwitcher = true },
                 )
 
                 AppDestination.SUPPLIERS -> SuppliersScreen(
@@ -629,6 +667,8 @@ private fun AuthenticatedAppShell(
                     currentTab = AppDestination.PAYMENTS
                     isMoreExpanded = false
                   },
+                  activeHubName = activeHub.name,
+                  onOpenHubSwitcher = { showHubSwitcher = true },
                 )
 
                 else -> DummyModuleScreen(destination = currentTab)
@@ -675,6 +715,7 @@ private fun AuthenticatedAppShell(
           }
         },
         onBack = { navController.popBackStack() },
+        activeHubId = activeHub.id,
       )
     }
 

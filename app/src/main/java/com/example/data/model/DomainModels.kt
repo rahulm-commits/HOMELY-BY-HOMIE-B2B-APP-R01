@@ -15,9 +15,108 @@ private val isoDateFormatLocal = ThreadLocal.withInitial {
 
 @Keep
 @IgnoreExtraProperties
+data class HubProfile(
+  val id: String = HubCatalog.DEFAULT_HUB_ID,
+  val userId: String = "",
+  val name: String = HubCatalog.DEFAULT_HUB_NAME,
+  val code: String = HubCatalog.DEFAULT_HUB_CODE,
+  val city: String = "Kochi",
+  val state: String = "Kerala",
+  val address: String = "Kochi Central Hub, Kerala",
+  val latitude: Double = HubCatalog.DEFAULT_HUB_LAT,
+  val longitude: Double = HubCatalog.DEFAULT_HUB_LNG,
+  val isDefault: Boolean = false,
+  val updatedAtMillis: Long = 0L,
+)
+
+data class HubCityPreset(
+  val name: String,
+  val codePrefix: String,
+  val city: String,
+  val state: String,
+  val latitude: Double,
+  val longitude: Double,
+)
+
+object HubCatalog {
+  const val DEFAULT_HUB_ID = "hub_kochi_central"
+  const val DEFAULT_HUB_NAME = "Kochi Central Hub"
+  const val DEFAULT_HUB_CODE = "HUB-KOC"
+  const val DEFAULT_HUB_LAT = 9.9312
+  const val DEFAULT_HUB_LNG = 76.2673
+
+  val DEFAULT_HUB = HubProfile(
+    id = DEFAULT_HUB_ID,
+    name = DEFAULT_HUB_NAME,
+    code = DEFAULT_HUB_CODE,
+    city = "Kochi",
+    state = "Kerala",
+    address = "Kochi Central Hub, Kerala",
+    latitude = DEFAULT_HUB_LAT,
+    longitude = DEFAULT_HUB_LNG,
+    isDefault = true,
+  )
+
+  val cityPresets = listOf(
+    HubCityPreset("Kochi Central Hub", "HUB-KOC", "Kochi", "Kerala", 9.9312, 76.2673),
+    HubCityPreset("Bengaluru Hub", "HUB-BLR", "Bengaluru", "Karnataka", 12.9716, 77.5946),
+    HubCityPreset("Chennai Hub", "HUB-CHN", "Chennai", "Tamil Nadu", 13.0827, 80.2707),
+    HubCityPreset("Hyderabad Hub", "HUB-HYD", "Hyderabad", "Telangana", 17.3850, 78.4867),
+    HubCityPreset("Mumbai Hub", "HUB-BOM", "Mumbai", "Maharashtra", 19.0760, 72.8777),
+    HubCityPreset("Pune Hub", "HUB-PNQ", "Pune", "Maharashtra", 18.5204, 73.8567),
+    HubCityPreset("Delhi NCR Hub", "HUB-DEL", "New Delhi", "Delhi NCR", 28.6139, 77.2090),
+    HubCityPreset("Kolkata Hub", "HUB-CCU", "Kolkata", "West Bengal", 22.5726, 88.3639),
+    HubCityPreset("Ahmedabad Hub", "HUB-AMD", "Ahmedabad", "Gujarat", 23.0225, 72.5714),
+  )
+
+  fun normalizeHubId(raw: String?): String =
+    raw?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_HUB_ID
+
+  fun belongsToHub(recordHubId: String?, activeHubId: String): Boolean =
+    normalizeHubId(recordHubId) == normalizeHubId(activeHubId)
+
+  fun sanitizeDocId(raw: String): String =
+    raw.trim()
+      .lowercase(Locale.US)
+      .replace(Regex("[^a-z0-9_-]"), "_")
+      .trim('_')
+      .take(48)
+      .ifBlank { "default" }
+
+  fun metaDocId(hubId: String): String =
+    if (normalizeHubId(hubId) == DEFAULT_HUB_ID) "summary" else "summary_${sanitizeDocId(hubId)}"
+
+  fun generateHubId(city: String, name: String): String {
+    val base = (city.ifBlank { name })
+      .lowercase(Locale.US)
+      .replace(Regex("[^a-z0-9]+"), "_")
+      .trim('_')
+      .take(24)
+      .ifBlank { "regional" }
+    val suffix = (System.currentTimeMillis() % 10000L).toString().padStart(4, '0')
+    return "hub_${base}_$suffix"
+  }
+
+  fun suggestNextHubCode(existingHubs: List<HubProfile>, city: String = ""): String {
+    val cleanCity = city.trim().uppercase(Locale.US).replace(Regex("[^A-Z]"), "").take(3)
+    val prefix = if (cleanCity.length >= 2) "HUB-$cleanCity" else "HUB-R${existingHubs.size + 1}"
+    if (existingHubs.none { it.code.equals(prefix, ignoreCase = true) }) {
+      return prefix
+    }
+    var idx = 2
+    while (existingHubs.any { it.code.equals("$prefix$idx", ignoreCase = true) }) {
+      idx++
+    }
+    return "$prefix$idx"
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class Shop(
   @DocumentId val id: String = "",
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val shopCode: String = "",
   val name: String = "",
   val ownerName: String = "",
@@ -62,6 +161,7 @@ object InquiryStatus {
 data class OrderRecord(
   @DocumentId val id: String = "",
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val orderCode: String = "",
   val shopId: String = "",
   val shopCode: String = "",
@@ -133,6 +233,7 @@ object UndeliveredReasonsCatalog {
 data class StockItem(
   @DocumentId val id: String = "",
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val productCode: String = "",
   val productName: String = "",
   val packSize: String = "",
@@ -149,6 +250,7 @@ data class StockItem(
 data class OperationsMeta(
   @DocumentId val id: String = "",
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val shopRegTarget: Int = 10,
   val vehiclesToDispatch: Int = 3,
   val vehiclesOnRoad: Int = 2,
@@ -182,6 +284,7 @@ data class DeliveryRoute(
   val colorIndex: Int = 0,
   val isActive: Boolean = true,
   val stopOrderIds: List<String> = emptyList(),
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
 )
 
 object RoutesCatalog {
@@ -298,6 +401,7 @@ object ProductStatus {
 data class Product(
   @DocumentId val id: String = "",
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val productCode: String = "",
   val sku: String = "",
   val barcode: String = "",
@@ -696,6 +800,7 @@ object SupplierBillStatus {
 data class PaymentTransaction(
   @DocumentId val id: String = "",
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val receiptCode: String = "",
   val direction: String = PaymentDirection.COLLECT,
   val partyId: String = "",
@@ -720,6 +825,7 @@ data class PaymentTransaction(
 data class SupplierBill(
   @DocumentId val id: String = "",
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val supplierCode: String = "",
   val supplierName: String = "",
   val contactPerson: String = "",
@@ -1118,6 +1224,7 @@ object SupplierStatus {
 data class Supplier(
   @DocumentId val id: String = "",
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val supplierCode: String = "",
   val name: String = "",
   val category: String = "Wholesale Staples & Grains",

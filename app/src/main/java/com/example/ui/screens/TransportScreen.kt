@@ -50,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
+import com.example.data.model.HubProfile
 import com.example.data.model.OrderRecord
 import com.example.data.model.RoutesCatalog
 import com.example.data.model.Shop
@@ -76,6 +78,8 @@ fun TransportScreen(
   onOpenSyncServers: () -> Unit,
   onShowFeedback: (String) -> Unit,
   onSaveRoute: (DeliveryRoute, String) -> Unit = { _, _ -> },
+  activeHub: HubProfile = HubCatalog.DEFAULT_HUB,
+  onOpenHubSwitcher: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -131,6 +135,22 @@ fun TransportScreen(
   var lastRoutedLat by remember { mutableStateOf<Double?>(null) }
   var lastRoutedLng by remember { mutableStateOf<Double?>(null) }
   var routeGeometry by remember { mutableStateOf<NavigationRouteResult?>(null) }
+
+  var lastHubId by remember { mutableStateOf(activeHub.id) }
+  LaunchedEffect(activeHub.id) {
+    if (lastHubId != activeHub.id) {
+      lastHubId = activeHub.id
+      selectedRouteId = RoutesCatalog.ALL
+      selectedPinShopId = null
+      redirectedToStopId = null
+      arrivedShopIds = emptySet()
+      locallyCompletedShopIds = emptySet()
+      localPodNotesByShopId = emptyMap()
+      routeGeometry = null
+      followUserLocation = false
+      fitBoundsTrigger++
+    }
+  }
 
   val permissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -190,6 +210,8 @@ fun TransportScreen(
     userLat,
     userLng,
     useShortestPath,
+    activeHub.latitude,
+    activeHub.longitude,
   ) {
     buildTransportRoutePlanState(
       route = activeRoute,
@@ -203,6 +225,8 @@ fun TransportScreen(
       useShortestPath = useShortestPath,
       selectedRouteId = selectedRouteId,
       allRoutes = routes,
+      defaultHubLatitude = activeHub.latitude,
+      defaultHubLongitude = activeHub.longitude,
     )
   }
 
@@ -431,6 +455,8 @@ fun TransportScreen(
       },
       isRedirectingToNextStop = fullscreenActiveTarget?.shop?.id != null &&
         redirectedToStopId == fullscreenActiveTarget.shop.id,
+      defaultHubLatitude = activeHub.latitude,
+      defaultHubLongitude = activeHub.longitude,
       modifier = modifier,
     )
   } else {
@@ -458,7 +484,7 @@ fun TransportScreen(
         item(key = "transport_top_bar") {
           TransportTopBar(
             partnerTitle = partnerTitle,
-            hubSubtitle = "Kochi Central Hub",
+            hubSubtitle = activeHub.name,
             pendingCount = planState.pendingCount,
             showSearch = showSearch,
             searchQuery = searchQuery,
@@ -476,11 +502,13 @@ fun TransportScreen(
             },
             onProfileSyncClick = onOpenSyncServers,
             showInlineSearchBar = false,
+            onHubClick = onOpenHubSwitcher,
+            subtitle = "$partnerTitle • ${planState.pendingCount} of ${planState.totalStops} pending",
           )
         }
 
         item(key = "route_trigger") {
-          Box(modifier = Modifier.padding(horizontal = 10.dp)) {
+          Box(modifier = Modifier.padding(horizontal = 12.dp)) {
             StandardRouteDropdown(
               selectedRoute = selectedRouteId,
               routes = routes,
@@ -497,7 +525,7 @@ fun TransportScreen(
         }
 
         item(key = "vehicle_progress") {
-          Box(modifier = Modifier.padding(horizontal = 10.dp)) {
+          Box(modifier = Modifier.padding(horizontal = 12.dp)) {
             VehicleProgressCard(
               planState = planState,
               onEditVehicleClick = if (activeRoute != null) {
@@ -533,7 +561,7 @@ fun TransportScreen(
               Box(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .padding(horizontal = 10.dp, vertical = 4.dp),
+                  .padding(horizontal = 12.dp, vertical = 4.dp),
               ) {
                 StopFilterChipsRow(
                   selectedFilter = selectedFilter,
@@ -549,7 +577,7 @@ fun TransportScreen(
         }
 
         item(key = "map_card") {
-          Box(modifier = Modifier.padding(horizontal = 10.dp)) {
+          Box(modifier = Modifier.padding(horizontal = 12.dp)) {
             TransportMapCard(
               planState = planState,
               routeGeometry = routeGeometry,
@@ -579,6 +607,8 @@ fun TransportScreen(
                   userLongitude = userLng,
                 )
               },
+              defaultHubLatitude = activeHub.latitude,
+              defaultHubLongitude = activeHub.longitude,
             )
           }
         }

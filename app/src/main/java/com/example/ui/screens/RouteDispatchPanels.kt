@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import java.util.Locale
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
 import com.example.data.model.RoutesCatalog
 import com.example.data.model.Shop
 import com.example.ui.components.CompactDropdownMenuItem
@@ -2089,6 +2090,8 @@ fun EditRouteBottomSheet(
   usedColorIndices: Set<Int>,
   assignedCratesCount: Int,
   nextRouteNumber: Int,
+  activeHubId: String = HubCatalog.DEFAULT_HUB_ID,
+  activeHubCode: String = HubCatalog.DEFAULT_HUB_CODE,
   onDismiss: () -> Unit,
   onSaveRoute: (DeliveryRoute) -> Unit,
 ) {
@@ -2596,7 +2599,14 @@ fun EditRouteBottomSheet(
           onClick = {
             val safeName = routeName.trim().ifBlank { "Route $nextRouteNumber" }
             val slug = safeName.uppercase().replace(Regex("[^A-Z0-9]+"), "-").trim('-').take(20)
+            val resolvedHubId = initialRoute?.hubId?.takeIf { it.isNotBlank() } ?: activeHubId
+            val hubPrefix = if (HubCatalog.belongsToHub(resolvedHubId, HubCatalog.DEFAULT_HUB_ID)) {
+              ""
+            } else {
+              "${HubCatalog.sanitizeDocId(activeHubCode).uppercase()}-"
+            }
             val generatedId = initialRoute?.id ?: buildString {
+              append(hubPrefix)
               append("R")
               append(nextRouteNumber.toString().padStart(2, '0'))
               append("-")
@@ -2620,6 +2630,7 @@ fun EditRouteBottomSheet(
                 colorIndex = selectedColorIndex,
                 isActive = initialRoute?.isActive ?: true,
                 stopOrderIds = initialRoute?.stopOrderIds.orEmpty(),
+                hubId = resolvedHubId,
               )
             )
           },

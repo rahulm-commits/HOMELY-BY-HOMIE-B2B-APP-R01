@@ -42,9 +42,6 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
 import com.example.data.model.OrderRecord
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentDirection
@@ -78,8 +76,11 @@ import com.example.data.model.Shop
 import com.example.data.model.ShopLedgerSummary
 import com.example.data.model.SupplierBill
 import com.example.data.model.SupplierBillStatus
-import com.example.ui.components.CompactDropdownMenuItem
+import com.example.ui.components.HomelyModuleTopBar
 import com.example.ui.components.StandardCompactSearchBar
+import com.example.ui.components.StandardEmptyStateCard
+import com.example.ui.components.StandardFilterChip
+import com.example.ui.components.StandardRouteDropdown
 import com.example.ui.components.formatInr
 import com.example.ui.components.isNetworkAvailable
 import com.example.ui.theme.semanticColors
@@ -112,6 +113,8 @@ fun PaymentsScreen(
   onRecordPayment: (PaymentTransaction, Boolean, (String) -> Unit) -> Unit,
   onSaveSupplierBill: (SupplierBill, Boolean, () -> Unit) -> Unit,
   onOpenSyncServers: () -> Unit = {},
+  activeHubName: String = HubCatalog.DEFAULT_HUB_NAME,
+  onOpenHubSwitcher: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -125,7 +128,6 @@ fun PaymentsScreen(
   var selectedFilter by rememberSaveable { mutableStateOf(LedgerStatusFilter.ALL) }
   var sortMode by rememberSaveable { mutableStateOf(LedgerSortMode.HIGHEST_BALANCE) }
   var selectedRoute by rememberSaveable { mutableStateOf(RoutesCatalog.ALL) }
-  var showRouteMenu by remember { mutableStateOf(false) }
   var searchQuery by remember { mutableStateOf("") }
 
   var showOverdueDialog by remember { mutableStateOf(false) }
@@ -267,108 +269,38 @@ fun PaymentsScreen(
       .fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
       .testTag("payments_lazy_list"),
-    contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp),
+    contentPadding = PaddingValues(top = 0.dp, bottom = 20.dp),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    // 1. Header Bar + Mode Switcher (Customer Collections vs Supplier Payouts) + Route Pill
+    // 1. Header Bar + Mode Switcher (Customer Collections vs Supplier Payouts) + Route Filter
     item(key = "payments_header_and_mode") {
-      Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+      HomelyModuleTopBar(
+        title = if (isSupplierMode) "Supplier Payouts" else "Shop Payments",
+        hubName = activeHubName,
+        onHubClick = onOpenHubSwitcher,
+        hubTestTag = "payments_hub_pill",
+        subtitle = if (isSupplierMode) {
+          "${supplierBills.size} bills • ${overdueSupplierBills.size} overdue"
+        } else {
+          "${routeFilteredLedgers.size} shops • ${overdueShopLedgers.size} overdue"
+        },
+        notificationCount = totalAlertCount,
+        onNotificationsClick = { showOverdueDialog = true },
+        notificationsTestTag = "payments_alerts_bell",
+        notificationsContentDescription = "Overdue alerts",
+        onSyncClick = onOpenSyncServers,
+        syncTestTag = "payments_sync_pill",
+        syncContentDescription = "Sync status",
+        pendingSyncCount = pendingQueueCount,
+        syncIcon = if (isOnline && pendingQueueCount == 0) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+        syncPillLabel = when {
+          pendingQueueCount > 0 -> "$pendingQueueCount Queued"
+          laptopServerEnabled -> "Hub + Cloud"
+          isOnline -> "Live Sync"
+          else -> "Offline"
+        },
+        syncHealthy = isOnline && pendingQueueCount == 0,
       ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "HOMELY BY HOMIE",
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-              text = if (isSupplierMode) "Supplier Payouts" else "Shop Payments",
-              style = MaterialTheme.typography.headlineSmall,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onBackground,
-            )
-          }
-
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Surface(
-              color = if (isOnline && pendingQueueCount == 0) {
-                MaterialTheme.semanticColors.successContainer
-              } else {
-                MaterialTheme.semanticColors.warningContainer
-              },
-              shape = RoundedCornerShape(999.dp),
-              modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .clickable(onClick = onOpenSyncServers)
-                .testTag("payments_sync_pill"),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-              ) {
-                Icon(
-                  imageVector = if (isOnline && pendingQueueCount == 0) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                  contentDescription = "Sync status",
-                  tint = if (isOnline && pendingQueueCount == 0) MaterialTheme.semanticColors.success else MaterialTheme.semanticColors.warning,
-                  modifier = Modifier.size(14.dp),
-                )
-                Text(
-                  text = when {
-                    pendingQueueCount > 0 -> "$pendingQueueCount Queued"
-                    laptopServerEnabled -> "Hub + Cloud"
-                    isOnline -> "Live Sync"
-                    else -> "Offline"
-                  },
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.Bold,
-                  color = if (isOnline && pendingQueueCount == 0) MaterialTheme.semanticColors.success else MaterialTheme.semanticColors.warning,
-                )
-              }
-            }
-
-            IconButton(
-              onClick = { showOverdueDialog = true },
-              modifier = Modifier.testTag("payments_alerts_bell"),
-            ) {
-              BadgedBox(
-                badge = {
-                  if (totalAlertCount > 0) {
-                    Badge(
-                      containerColor = MaterialTheme.semanticColors.danger,
-                      contentColor = MaterialTheme.colorScheme.onError,
-                    ) {
-                      Text(totalAlertCount.toString())
-                    }
-                  }
-                },
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Notifications,
-                  contentDescription = "Overdue alerts",
-                  tint = MaterialTheme.colorScheme.onBackground,
-                )
-              }
-            }
-          }
-        }
-
-        Column(
-          modifier = Modifier.padding(horizontal = 12.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
         Surface(
           color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
           shape = RoundedCornerShape(14.dp),
@@ -408,57 +340,13 @@ fun PaymentsScreen(
         }
 
         if (!isSupplierMode) {
-          Box {
-            Surface(
-              color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-              shape = RoundedCornerShape(999.dp),
-              modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .clickable { showRouteMenu = true }
-                .testTag("payments_route_filter_pill"),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.AutoMirrored.Rounded.AltRoute,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                  modifier = Modifier.size(15.dp),
-                )
-                Text(
-                  text = if (selectedRoute == RoutesCatalog.ALL) "All Delivery Routes" else selectedRoute,
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.onSecondaryContainer,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
-            DropdownMenu(
-              expanded = showRouteMenu,
-              onDismissRequest = { showRouteMenu = false },
-              modifier = Modifier
-                .widthIn(min = 180.dp, max = 260.dp)
-                .heightIn(max = 260.dp),
-            ) {
-              routeOptions.forEach { routeId ->
-                CompactDropdownMenuItem(
-                  text = if (routeId == RoutesCatalog.ALL) "All Delivery Routes" else routeId,
-                  selected = selectedRoute == routeId,
-                  onClick = {
-                    selectedRoute = routeId
-                    showRouteMenu = false
-                  },
-                )
-              }
-            }
-          }
+          StandardRouteDropdown(
+            selectedRoute = selectedRoute,
+            routes = routes,
+            onRouteSelected = { selectedRoute = it },
+            fieldTestTag = "payments_route_filter_pill",
+          )
         }
-      }
       }
     }
 
@@ -638,17 +526,11 @@ fun PaymentsScreen(
                   LedgerStatusFilter.OVERDUE to "Overdue ($ovdCount)",
                   LedgerStatusFilter.SETTLED to (if (isSupplierMode) "Settled ($setCount)" else "Fully Paid ($setCount)"),
                 ).forEach { (filter, label) ->
-                  FilterChip(
+                  StandardFilterChip(
+                    label = label,
                     selected = selectedFilter == filter,
                     onClick = { selectedFilter = filter },
-                    label = { Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold) },
-                    colors = FilterChipDefaults.filterChipColors(
-                      selectedContainerColor = MaterialTheme.colorScheme.primary,
-                      selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    modifier = Modifier
-                      .height(32.dp)
-                      .testTag("filter_${filter.name.lowercase()}"),
+                    modifier = Modifier.testTag("filter_${filter.name.lowercase()}"),
                   )
                 }
               }
@@ -970,23 +852,9 @@ private fun SectionTabChip(
 
 @Composable
 private fun EmptyPaymentsPlaceholder(message: String) {
-  Surface(
-    color = MaterialTheme.colorScheme.surface,
-    shape = RoundedCornerShape(16.dp),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Box(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(24.dp),
-      contentAlignment = Alignment.Center,
-    ) {
-      Text(
-        text = message,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
-  }
+  StandardEmptyStateCard(
+    icon = Icons.Rounded.AccountBalanceWallet,
+    title = message,
+    subtitle = "Adjust the route, search query, or payment status filter above.",
+  )
 }

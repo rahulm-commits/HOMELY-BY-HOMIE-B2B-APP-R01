@@ -213,6 +213,8 @@ fun orderShopsByShortestPath(
   routeShops: List<Shop>,
   userLatitude: Double? = null,
   userLongitude: Double? = null,
+  defaultHubLatitude: Double = DEFAULT_HUB_LAT,
+  defaultHubLongitude: Double = DEFAULT_HUB_LNG,
 ): List<Shop> {
   if (routeShops.size <= 1) return routeShops
   val withGps = routeShops.filter { it.latitude != 0.0 || it.longitude != 0.0 }
@@ -225,12 +227,12 @@ fun orderShopsByShortestPath(
   val anchorLat = if (userLatitude != null && userLongitude != null && (userLatitude != 0.0 || userLongitude != 0.0)) {
     userLatitude
   } else {
-    DEFAULT_HUB_LAT
+    defaultHubLatitude
   }
   val anchorLng = if (userLatitude != null && userLongitude != null && (userLatitude != 0.0 || userLongitude != 0.0)) {
     userLongitude
   } else {
-    DEFAULT_HUB_LNG
+    defaultHubLongitude
   }
 
   val remaining = withGps
@@ -314,6 +316,8 @@ fun buildTransportRoutePlanState(
   useShortestPath: Boolean = true,
   selectedRouteId: String = route?.id ?: RoutesCatalog.ALL,
   allRoutes: List<DeliveryRoute> = listOfNotNull(route),
+  defaultHubLatitude: Double = DEFAULT_HUB_LAT,
+  defaultHubLongitude: Double = DEFAULT_HUB_LNG,
 ): TransportRoutePlanState {
   val uniqueOrders = allOrders.distinctBy { it.id.ifBlank { it.orderCode } }
 
@@ -330,6 +334,8 @@ fun buildTransportRoutePlanState(
       userLatitude = userLatitude,
       userLongitude = userLongitude,
       useShortestPath = useShortestPath,
+      defaultHubLatitude = defaultHubLatitude,
+      defaultHubLongitude = defaultHubLongitude,
     )
   }
 
@@ -346,6 +352,8 @@ fun buildTransportRoutePlanState(
       userLatitude = userLatitude,
       userLongitude = userLongitude,
       useShortestPath = useShortestPath,
+      defaultHubLatitude = defaultHubLatitude,
+      defaultHubLongitude = defaultHubLongitude,
     )
   }
 
@@ -363,6 +371,8 @@ fun buildTransportRoutePlanState(
       userLatitude = userLatitude,
       userLongitude = userLongitude,
       useShortestPath = useShortestPath,
+      defaultHubLatitude = defaultHubLatitude,
+      defaultHubLongitude = defaultHubLongitude,
     )
   }
 
@@ -380,6 +390,8 @@ fun buildTransportRoutePlanState(
       userLatitude = userLatitude,
       userLongitude = userLongitude,
       useShortestPath = useShortestPath,
+      defaultHubLatitude = defaultHubLatitude,
+      defaultHubLongitude = defaultHubLongitude,
     )
   }
 
@@ -397,6 +409,8 @@ fun buildTransportRoutePlanState(
       userLatitude = userLatitude,
       userLongitude = userLongitude,
       useShortestPath = useShortestPath,
+      defaultHubLatitude = defaultHubLatitude,
+      defaultHubLongitude = defaultHubLongitude,
     )
   }
 
@@ -460,6 +474,8 @@ private fun buildSingleRoutePlanState(
   userLatitude: Double?,
   userLongitude: Double?,
   useShortestPath: Boolean,
+  defaultHubLatitude: Double = DEFAULT_HUB_LAT,
+  defaultHubLongitude: Double = DEFAULT_HUB_LNG,
 ): TransportRoutePlanState {
   val routeShops = allShops.filter { shop ->
     shop.status == ShopStatus.ACTIVE && when {
@@ -473,6 +489,8 @@ private fun buildSingleRoutePlanState(
       routeShops = routeShops,
       userLatitude = userLatitude,
       userLongitude = userLongitude,
+      defaultHubLatitude = defaultHubLatitude,
+      defaultHubLongitude = defaultHubLongitude,
     )
   } else {
     RoutesCatalog.sortShopsByRouteSequence(routeShops, route)

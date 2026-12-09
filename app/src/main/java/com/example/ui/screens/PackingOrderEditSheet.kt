@@ -66,11 +66,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import com.example.data.model.CatalogProduct
 import com.example.data.model.OrderStatus
 import com.example.data.model.StockItem
 import com.example.ui.components.StandardCompactSearchBar
+import com.example.ui.components.StandardFilterChip
 import com.example.ui.components.formatInr
 import com.example.ui.theme.semanticColors
 
@@ -453,16 +453,11 @@ fun QuickEditPackingOrderSheet(
                     val stockQty = stockByCode[item.productCode.uppercase()]?.quantity
                     val isLow = stockQty != null && stockQty < item.quantity
                     val selected = selectedShortCodes[item.productCode] == true
-                    FilterChip(
+                    StandardFilterChip(
+                      label = if (isLow) "${item.productCode} (Stk $stockQty/${item.quantity})" else item.productCode,
                       selected = selected,
                       onClick = {
                         selectedShortCodes[item.productCode] = !selected
-                      },
-                      label = {
-                        Text(
-                          text = if (isLow) "${item.productCode} (Stk $stockQty/${item.quantity})" else item.productCode,
-                          style = MaterialTheme.typography.labelSmall,
-                        )
                       },
                     )
                   }

@@ -3,6 +3,7 @@ package com.example.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
 import com.example.data.model.OperationsMeta
 import com.example.data.model.OrderRecord
 import com.example.data.model.PaymentDirection
@@ -22,6 +23,7 @@ import java.util.Date
 @Entity(tableName = "delivery_routes")
 data class DeliveryRouteEntity(
   @PrimaryKey val id: String,
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val name: String,
   val vehicle: String,
   val maxCrates: Int,
@@ -46,11 +48,13 @@ data class DeliveryRouteEntity(
     colorIndex = colorIndex,
     isActive = isActive,
     stopOrderIds = stopOrderIdsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+    hubId = HubCatalog.normalizeHubId(hubId),
   )
 
   companion object {
     fun fromDomainRoute(route: DeliveryRoute): DeliveryRouteEntity = DeliveryRouteEntity(
       id = route.id,
+      hubId = HubCatalog.normalizeHubId(route.hubId),
       name = route.name,
       vehicle = route.vehicle,
       maxCrates = route.maxCrates,
@@ -72,6 +76,7 @@ data class PendingShopEntity(
   val remoteShopId: String = "",
   val isUpdate: Boolean = false,
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val shopCode: String,
   val name: String,
   val ownerName: String,
@@ -110,6 +115,7 @@ data class PendingShopEntity(
   fun toDomainShop(pendingSync: Boolean = true): Shop = Shop(
     id = remoteShopId.ifBlank { localId },
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     shopCode = shopCode,
     name = name,
     ownerName = ownerName,
@@ -149,6 +155,7 @@ data class PendingShopEntity(
         remoteShopId = shop.id,
         isUpdate = isUpdate,
         userId = userId,
+        hubId = HubCatalog.normalizeHubId(shop.hubId),
         shopCode = shop.shopCode,
         name = shop.name,
         ownerName = shop.ownerName,
@@ -182,6 +189,7 @@ data class CachedShopEntity(
   @PrimaryKey val id: String,
   val source: String = "laptop",
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val shopCode: String,
   val name: String,
   val ownerName: String,
@@ -208,6 +216,7 @@ data class CachedShopEntity(
   fun toDomainShop(): Shop = Shop(
     id = id,
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     shopCode = shopCode,
     name = name,
     ownerName = ownerName,
@@ -239,6 +248,7 @@ data class CachedShopEntity(
       id = shop.id.ifBlank { shop.shopCode },
       source = source,
       userId = shop.userId,
+      hubId = HubCatalog.normalizeHubId(shop.hubId),
       shopCode = shop.shopCode,
       name = shop.name,
       ownerName = shop.ownerName,
@@ -270,6 +280,7 @@ data class PendingOrderEntity(
   @PrimaryKey val localId: String,
   val orderCode: String,
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val shopId: String,
   val shopCode: String,
   val shopName: String,
@@ -298,6 +309,7 @@ data class PendingOrderEntity(
   fun toDomainOrder(pendingSync: Boolean = true): OrderRecord = OrderRecord(
     id = localId,
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     orderCode = orderCode,
     shopId = shopId,
     shopCode = shopCode,
@@ -320,6 +332,7 @@ data class CachedOrderEntity(
   @PrimaryKey val id: String,
   val source: String = "laptop",
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val orderCode: String,
   val shopId: String,
   val shopCode: String,
@@ -336,6 +349,7 @@ data class CachedOrderEntity(
   fun toDomainOrder(): OrderRecord = OrderRecord(
     id = id,
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     orderCode = orderCode,
     shopId = shopId,
     shopCode = shopCode,
@@ -357,6 +371,7 @@ data class CachedOrderEntity(
       id = order.id.ifBlank { order.orderCode },
       source = source,
       userId = order.userId,
+      hubId = HubCatalog.normalizeHubId(order.hubId),
       orderCode = order.orderCode,
       shopId = order.shopId,
       shopCode = order.shopCode,
@@ -377,6 +392,7 @@ data class CachedOrderEntity(
 data class CachedStockEntity(
   @PrimaryKey val id: String,
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val productCode: String,
   val productName: String,
   val packSize: String,
@@ -389,6 +405,7 @@ data class CachedStockEntity(
   fun toDomainStock(): StockItem = StockItem(
     id = id,
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     productCode = productCode,
     productName = productName,
     packSize = packSize,
@@ -403,6 +420,7 @@ data class CachedStockEntity(
     fun fromDomainStock(stock: StockItem, fallbackUserId: String = ""): CachedStockEntity = CachedStockEntity(
       id = stock.id.ifBlank { stock.productCode },
       userId = stock.userId.ifBlank { fallbackUserId },
+      hubId = HubCatalog.normalizeHubId(stock.hubId),
       productCode = stock.productCode,
       productName = stock.productName,
       packSize = stock.packSize,
@@ -419,6 +437,7 @@ data class CachedStockEntity(
 data class PendingStockUpdateEntity(
   @PrimaryKey val stockId: String,
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val productName: String,
   val newQuantity: Int,
   val globalSynced: Boolean = false,
@@ -428,7 +447,9 @@ data class PendingStockUpdateEntity(
 
 @Entity(tableName = "cached_meta")
 data class CachedMetaEntity(
-  @PrimaryKey val userId: String,
+  @PrimaryKey val cacheKey: String,
+  val userId: String,
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val shopRegTarget: Int,
   val vehiclesToDispatch: Int,
   val vehiclesOnRoad: Int,
@@ -441,8 +462,9 @@ data class CachedMetaEntity(
   val updatedAtMillis: Long = System.currentTimeMillis(),
 ) {
   fun toDomainMeta(): OperationsMeta = OperationsMeta(
-    id = "summary",
+    id = HubCatalog.metaDocId(hubId),
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     shopRegTarget = shopRegTarget,
     vehiclesToDispatch = vehiclesToDispatch,
     vehiclesOnRoad = vehiclesOnRoad,
@@ -456,19 +478,32 @@ data class CachedMetaEntity(
   )
 
   companion object {
-    fun fromDomainMeta(meta: OperationsMeta, fallbackUserId: String = ""): CachedMetaEntity = CachedMetaEntity(
-      userId = meta.userId.ifBlank { fallbackUserId },
-      shopRegTarget = meta.shopRegTarget,
-      vehiclesToDispatch = meta.vehiclesToDispatch,
-      vehiclesOnRoad = meta.vehiclesOnRoad,
-      returnsCollected = meta.returnsCollected,
-      toCollectAmount = meta.toCollectAmount,
-      toCollectShops = meta.toCollectShops,
-      toSuppliersAmount = meta.toSuppliersAmount,
-      toSuppliersCount = meta.toSuppliersCount,
-      seeded = meta.seeded,
-      updatedAtMillis = meta.updatedAt?.toDate()?.time ?: System.currentTimeMillis(),
-    )
+    fun keyFor(userId: String, hubId: String): String =
+      "${userId}__${HubCatalog.normalizeHubId(hubId)}"
+
+    fun fromDomainMeta(
+      meta: OperationsMeta,
+      fallbackUserId: String = "",
+      fallbackHubId: String = HubCatalog.DEFAULT_HUB_ID,
+    ): CachedMetaEntity {
+      val uid = meta.userId.ifBlank { fallbackUserId }
+      val hid = HubCatalog.normalizeHubId(meta.hubId.ifBlank { fallbackHubId })
+      return CachedMetaEntity(
+        cacheKey = keyFor(uid, hid),
+        userId = uid,
+        hubId = hid,
+        shopRegTarget = meta.shopRegTarget,
+        vehiclesToDispatch = meta.vehiclesToDispatch,
+        vehiclesOnRoad = meta.vehiclesOnRoad,
+        returnsCollected = meta.returnsCollected,
+        toCollectAmount = meta.toCollectAmount,
+        toCollectShops = meta.toCollectShops,
+        toSuppliersAmount = meta.toSuppliersAmount,
+        toSuppliersCount = meta.toSuppliersCount,
+        seeded = meta.seeded,
+        updatedAtMillis = meta.updatedAt?.toDate()?.time ?: System.currentTimeMillis(),
+      )
+    }
   }
 }
 
@@ -478,6 +513,7 @@ data class PendingProductEntity(
   val remoteProductId: String = "",
   val isUpdate: Boolean = false,
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val productCode: String,
   val sku: String,
   val barcode: String = "",
@@ -509,6 +545,7 @@ data class PendingProductEntity(
   fun toDomainProduct(pendingSync: Boolean = true): Product = Product(
     id = remoteProductId.ifBlank { localId },
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     productCode = productCode,
     sku = sku,
     barcode = barcode,
@@ -548,6 +585,7 @@ data class PendingProductEntity(
         remoteProductId = product.id,
         isUpdate = isUpdate,
         userId = userId,
+        hubId = HubCatalog.normalizeHubId(product.hubId),
         productCode = product.productCode,
         sku = product.sku,
         barcode = product.barcode,
@@ -580,6 +618,7 @@ data class PendingProductEntity(
 data class CachedProductEntity(
   @PrimaryKey val id: String,
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val productCode: String,
   val sku: String,
   val barcode: String = "",
@@ -607,6 +646,7 @@ data class CachedProductEntity(
   fun toDomainProduct(): Product = Product(
     id = id,
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     productCode = productCode,
     sku = sku,
     barcode = barcode,
@@ -639,6 +679,7 @@ data class CachedProductEntity(
       return CachedProductEntity(
         id = product.id.ifBlank { product.productCode },
         userId = product.userId.ifBlank { fallbackUserId },
+        hubId = HubCatalog.normalizeHubId(product.hubId),
         productCode = product.productCode,
         sku = product.sku,
         barcode = product.barcode,
@@ -673,6 +714,7 @@ data class PendingPaymentEntity(
   val remotePaymentId: String = "",
   val isUpdate: Boolean = false,
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val receiptCode: String,
   val direction: String = PaymentDirection.COLLECT,
   val partyId: String,
@@ -697,6 +739,7 @@ data class PendingPaymentEntity(
   fun toDomainPayment(pendingSync: Boolean = true): PaymentTransaction = PaymentTransaction(
     id = remotePaymentId.ifBlank { localId },
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     receiptCode = receiptCode,
     direction = direction,
     partyId = partyId,
@@ -729,6 +772,7 @@ data class PendingPaymentEntity(
         remotePaymentId = payment.id,
         isUpdate = isUpdate,
         userId = userId,
+        hubId = HubCatalog.normalizeHubId(payment.hubId),
         receiptCode = payment.receiptCode,
         direction = payment.direction,
         partyId = payment.partyId,
@@ -754,6 +798,7 @@ data class PendingPaymentEntity(
 data class CachedPaymentEntity(
   @PrimaryKey val id: String,
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val receiptCode: String,
   val direction: String = PaymentDirection.COLLECT,
   val partyId: String,
@@ -774,6 +819,7 @@ data class CachedPaymentEntity(
   fun toDomainPayment(): PaymentTransaction = PaymentTransaction(
     id = id,
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     receiptCode = receiptCode,
     direction = direction,
     partyId = partyId,
@@ -802,6 +848,7 @@ data class CachedPaymentEntity(
       return CachedPaymentEntity(
         id = payment.id.ifBlank { payment.receiptCode },
         userId = payment.userId.ifBlank { fallbackUserId },
+        hubId = HubCatalog.normalizeHubId(payment.hubId),
         receiptCode = payment.receiptCode,
         direction = payment.direction,
         partyId = payment.partyId,
@@ -829,6 +876,7 @@ data class PendingSupplierBillEntity(
   val remoteBillId: String = "",
   val isUpdate: Boolean = false,
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val supplierCode: String,
   val supplierName: String,
   val contactPerson: String = "",
@@ -852,6 +900,7 @@ data class PendingSupplierBillEntity(
   fun toDomainBill(pendingSync: Boolean = true): SupplierBill = SupplierBill(
     id = remoteBillId.ifBlank { localId },
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     supplierCode = supplierCode,
     supplierName = supplierName,
     contactPerson = contactPerson,
@@ -883,6 +932,7 @@ data class PendingSupplierBillEntity(
         remoteBillId = bill.id,
         isUpdate = isUpdate,
         userId = userId,
+        hubId = HubCatalog.normalizeHubId(bill.hubId),
         supplierCode = bill.supplierCode,
         supplierName = bill.supplierName,
         contactPerson = bill.contactPerson,
@@ -907,6 +957,7 @@ data class PendingSupplierBillEntity(
 data class CachedSupplierBillEntity(
   @PrimaryKey val id: String,
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val supplierCode: String,
   val supplierName: String,
   val contactPerson: String = "",
@@ -926,6 +977,7 @@ data class CachedSupplierBillEntity(
   fun toDomainBill(): SupplierBill = SupplierBill(
     id = id,
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     supplierCode = supplierCode,
     supplierName = supplierName,
     contactPerson = contactPerson,
@@ -953,6 +1005,7 @@ data class CachedSupplierBillEntity(
       return CachedSupplierBillEntity(
         id = bill.id.ifBlank { bill.billNumber },
         userId = bill.userId.ifBlank { fallbackUserId },
+        hubId = HubCatalog.normalizeHubId(bill.hubId),
         supplierCode = bill.supplierCode,
         supplierName = bill.supplierName,
         contactPerson = bill.contactPerson,
@@ -979,6 +1032,7 @@ data class PendingSupplierEntity(
   val remoteSupplierId: String = "",
   val isUpdate: Boolean = false,
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val supplierCode: String,
   val name: String,
   val category: String = "Wholesale Staples & Grains",
@@ -1012,6 +1066,7 @@ data class PendingSupplierEntity(
   fun toDomainSupplier(pendingSync: Boolean = true): Supplier = Supplier(
     id = remoteSupplierId.ifBlank { localId },
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     supplierCode = supplierCode,
     name = name,
     category = category,
@@ -1053,6 +1108,7 @@ data class PendingSupplierEntity(
         remoteSupplierId = supplier.id,
         isUpdate = isUpdate,
         userId = userId,
+        hubId = HubCatalog.normalizeHubId(supplier.hubId),
         supplierCode = supplier.supplierCode,
         name = supplier.name,
         category = supplier.category,
@@ -1087,6 +1143,7 @@ data class PendingSupplierEntity(
 data class CachedSupplierEntity(
   @PrimaryKey val id: String,
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val supplierCode: String,
   val name: String,
   val category: String = "Wholesale Staples & Grains",
@@ -1116,6 +1173,7 @@ data class CachedSupplierEntity(
   fun toDomainSupplier(): Supplier = Supplier(
     id = id,
     userId = userId,
+    hubId = HubCatalog.normalizeHubId(hubId),
     supplierCode = supplierCode,
     name = name,
     category = category,
@@ -1153,6 +1211,7 @@ data class CachedSupplierEntity(
       return CachedSupplierEntity(
         id = supplier.id.ifBlank { supplier.supplierCode },
         userId = supplier.userId.ifBlank { fallbackUserId },
+        hubId = HubCatalog.normalizeHubId(supplier.hubId),
         supplierCode = supplier.supplierCode,
         name = supplier.name,
         category = supplier.category,
@@ -1188,6 +1247,7 @@ data class PendingRouteEntity(
   @PrimaryKey val routeId: String,
   val isUpdate: Boolean = true,
   val userId: String = "",
+  val hubId: String = HubCatalog.DEFAULT_HUB_ID,
   val name: String,
   val vehicle: String,
   val maxCrates: Int,
@@ -1224,6 +1284,7 @@ data class PendingRouteEntity(
     colorIndex = colorIndex,
     isActive = isActive,
     stopOrderIds = stopOrderIdsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+    hubId = HubCatalog.normalizeHubId(hubId),
   )
 
   companion object {
@@ -1237,6 +1298,7 @@ data class PendingRouteEntity(
         routeId = route.id,
         isUpdate = isUpdate,
         userId = userId,
+        hubId = HubCatalog.normalizeHubId(route.hubId),
         name = route.name,
         vehicle = route.vehicle,
         maxCrates = route.maxCrates,

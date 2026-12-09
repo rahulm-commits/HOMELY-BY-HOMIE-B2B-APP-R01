@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
@@ -36,8 +35,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.components.HomelyDetailTopBar
 import com.example.ui.theme.semanticColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -111,47 +109,12 @@ fun DmcMainScreen(
     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     topBar = {
       Column(modifier = Modifier.fillMaxWidth()) {
-        TopAppBar(
-          colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-          ),
-          navigationIcon = {
-            IconButton(
-              onClick = onBack,
-              modifier = Modifier.testTag("dmc_back_button"),
-            ) {
-              Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-            }
-          },
-          title = {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.AdminPanelSettings,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp),
-              )
-              Column {
-                Text(
-                  text = "Data Management Centre",
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                  text = "Admin Vault • Backups, Sync & Recovery",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
-          },
+        HomelyDetailTopBar(
+          title = "Data Management Centre",
+          subtitle = "Admin Vault • Backups, Sync & Recovery",
+          leadingIcon = Icons.Rounded.AdminPanelSettings,
+          backTestTag = "dmc_back_button",
+          onBack = onBack,
           actions = {
             if (securityStatus.isUnlocked) {
               IconButton(

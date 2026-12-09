@@ -350,4 +350,19 @@ test("Owner can create, read, update delivery routes; rejects cross-user access 
   );
 });
 
+test("Owner can write and update hubId across multi-hub records; rejects oversized hubId", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore(DATABASE_ID);
+  const shopRef = aliceDb.collection("users").doc(ALICE_UID).collection("shops").doc("shop_blr_1");
+  const routeRef = aliceDb.collection("users").doc(ALICE_UID).collection("routes").doc("R01-BLR-MYS");
 
+  await assertSucceeds(shopRef.set({ ...validShopPayload(ALICE_UID), hubId: "hub_bengaluru" }));
+  await assertSucceeds(routeRef.set({ ...validRoutePayload(ALICE_UID), hubId: "hub_bengaluru" }));
+  await assertSucceeds(shopRef.update({ hubId: "hub_chennai", updatedAt: new Date() }));
+
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("shops").doc("shop_bad_hub").set({
+      ...validShopPayload(ALICE_UID),
+      hubId: "h".repeat(70),
+    })
+  );
+});

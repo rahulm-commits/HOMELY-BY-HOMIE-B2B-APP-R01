@@ -385,7 +385,7 @@ class TransportNavigationTest {
     }
 
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("HOMELY BY HOMIE").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Transport").assertIsDisplayed()
     composeTestRule.onNodeWithTag("transport_route_selector").assertIsDisplayed()
     composeTestRule.onNodeWithTag("real_osm_map_canvas").assertIsDisplayed()
     composeTestRule.onNodeWithTag("transport_turn_banner").assertIsDisplayed()

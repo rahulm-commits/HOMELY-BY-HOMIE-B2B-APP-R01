@@ -13,6 +13,8 @@ import com.example.data.local.PendingSupplierEntity
 import com.example.data.local.ServerSettings
 import com.example.data.model.CatalogProduct
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
+import com.example.data.model.HubProfile
 import com.example.data.model.OperationsMeta
 import com.example.data.model.OrderRecord
 import com.example.data.model.OrderStatus
@@ -95,6 +97,24 @@ class HomelyViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = ServerSettings(),
+      )
+
+  val hubsState: StateFlow<List<HubProfile>> =
+    (coordinator?.observeHubs() ?: flowOf(listOf(HubCatalog.DEFAULT_HUB)))
+      .catch { emit(listOf(HubCatalog.DEFAULT_HUB)) }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = listOf(HubCatalog.DEFAULT_HUB),
+      )
+
+  val activeHub: StateFlow<HubProfile> =
+    (coordinator?.observeActiveHub() ?: flowOf(HubCatalog.DEFAULT_HUB))
+      .catch { emit(HubCatalog.DEFAULT_HUB) }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = HubCatalog.DEFAULT_HUB,
       )
 
   val pendingShops: StateFlow<List<PendingShopEntity>> =
@@ -727,6 +747,34 @@ class HomelyViewModel(
         autoDeleteSyncedFromPhone = autoDeleteSyncedFromPhone,
       )
       _feedback.tryEmit("Server settings saved")
+    }
+  }
+
+  fun selectHub(hubId: String) {
+    val coord = coordinator ?: return
+    viewModelScope.launch {
+      coord.selectHub(hubId)
+      val matched = hubsState.value.firstOrNull { HubCatalog.belongsToHub(it.id, hubId) }
+      val label = matched?.name ?: hubId
+      _feedback.tryEmit("Switched active hub to $label")
+    }
+  }
+
+  fun saveHub(hub: HubProfile) {
+    val coord = coordinator ?: return
+    viewModelScope.launch {
+      coord.saveHub(hub)
+      _feedback.tryEmit("Saved hub ${hub.name}")
+    }
+  }
+
+  fun deleteHub(hubId: String) {
+    val coord = coordinator ?: return
+    if (HubCatalog.belongsToHub(hubId, HubCatalog.DEFAULT_HUB_ID)) return
+    viewModelScope.launch {
+      val name = hubsState.value.firstOrNull { it.id == hubId }?.name ?: "hub"
+      coord.deleteHub(hubId)
+      _feedback.tryEmit("Removed $name")
     }
   }
 

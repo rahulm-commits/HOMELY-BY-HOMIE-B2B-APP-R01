@@ -6,6 +6,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "hubId": { "type": "string", "description": "Regional distribution hub identifier." },
         "shopCode": { "type": "string", "description": "Unique human-readable Shop ID such as SHP-101." },
         "name": { "type": "string", "description": "Shop display name." },
         "ownerName": { "type": "string", "description": "Contact person or owner name." },
@@ -46,6 +47,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "hubId": { "type": "string", "description": "Regional distribution hub identifier." },
         "orderCode": { "type": "string", "description": "Order identifier such as ORD-2041." },
         "shopId": { "type": "string", "description": "Firestore document ID of the shop." },
         "shopCode": { "type": "string", "description": "Human-readable Shop ID." },
@@ -72,6 +74,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "hubId": { "type": "string", "description": "Regional distribution hub identifier." },
         "productCode": { "type": "string", "description": "SKU code such as BC100." },
         "productName": { "type": "string", "description": "Product name." },
         "packSize": { "type": "string", "description": "Pack weight such as 100g, 200g, 500g." },
@@ -90,6 +93,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "hubId": { "type": "string", "description": "Regional distribution hub identifier." },
         "shopRegTarget": { "type": "integer", "description": "Daily shop registration target." },
         "vehiclesToDispatch": { "type": "integer", "description": "Vehicles waiting for dispatch." },
         "vehiclesOnRoad": { "type": "integer", "description": "Vehicles currently out for delivery." },
@@ -110,6 +114,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "hubId": { "type": "string", "description": "Regional distribution hub identifier." },
         "productCode": { "type": "string", "description": "Catalog identifier such as PRD-00101." },
         "sku": { "type": "string", "description": "Internal SKU code such as SKU-BNC-001." },
         "barcode": { "type": "string", "description": "EAN/UPC barcode string." },
@@ -146,6 +151,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "hubId": { "type": "string", "description": "Regional distribution hub identifier." },
         "receiptCode": { "type": "string", "description": "Unique receipt or payout voucher code." },
         "direction": {
           "type": "string",
@@ -179,6 +185,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "hubId": { "type": "string", "description": "Regional distribution hub identifier." },
         "supplierCode": { "type": "string", "description": "Unique supplier code such as SUP-001." },
         "supplierName": { "type": "string", "description": "Supplier business name." },
         "contactPerson": { "type": "string", "description": "Supplier contact person." },
@@ -207,6 +214,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "hubId": { "type": "string", "description": "Regional distribution hub identifier." },
         "supplierCode": { "type": "string", "description": "Unique Supplier ID such as SUP-000044." },
         "name": { "type": "string", "description": "Supplier or company name." },
         "category": { "type": "string", "description": "Trade category classification." },
@@ -245,6 +253,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "hubId": { "type": "string", "description": "Regional distribution hub identifier." },
         "name": { "type": "string", "description": "Route display title." },
         "vehicle": { "type": "string", "description": "Assigned vehicle description and plate number." },
         "maxCrates": { "type": "integer", "description": "Vehicle crate capacity." },

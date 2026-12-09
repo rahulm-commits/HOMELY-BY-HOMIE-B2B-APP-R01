@@ -50,8 +50,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -72,6 +70,7 @@ import com.example.data.model.Product
 import com.example.data.model.ProductCatalogHelper
 import com.example.data.model.ProductStatus
 import com.example.data.model.ProductVariant
+import com.example.ui.components.HomelyDetailTopBar
 import com.example.ui.components.copyPickedImageToInternalStorage
 import com.example.ui.components.createCameraPhotoFile
 import com.example.ui.components.isNetworkAvailable
@@ -341,52 +340,29 @@ fun AddEditProductScreen(
     containerColor = MaterialTheme.colorScheme.background,
     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     topBar = {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        TopAppBar(
-          colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-          ),
-          navigationIcon = {
-            IconButton(
-              onClick = handleBackNavigation,
-              modifier = Modifier.testTag("add_product_back_button"),
-            ) {
-              Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-            }
-          },
-          title = {
-            Column {
-              Text(
-                text = if (isEditing) "Edit Product" else "Add Product",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-              )
-              Text(
-                text = "Homely by Homie FMCG",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.secondary,
-              )
-            }
-          },
-          actions = {
-            Surface(
-              color = MaterialTheme.colorScheme.surfaceVariant,
-              shape = RoundedCornerShape(8.dp),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-              modifier = Modifier.padding(end = 12.dp),
-            ) {
-              Text(
-                text = "[ $productCode Allocated ]",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-              )
-            }
-          },
-        )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-      }
+      HomelyDetailTopBar(
+        title = if (isEditing) "Edit Product" else "Add Product",
+        subtitle = "Product Catalogue",
+        leadingIcon = Icons.Rounded.Inventory2,
+        backTestTag = "add_product_back_button",
+        onBack = handleBackNavigation,
+        actions = {
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+            modifier = Modifier.padding(end = 12.dp),
+          ) {
+            Text(
+              text = "[ $productCode Allocated ]",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            )
+          }
+        },
+      )
     },
     bottomBar = {
       Surface(

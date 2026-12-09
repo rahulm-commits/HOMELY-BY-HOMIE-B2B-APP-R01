@@ -21,6 +21,7 @@ interface HomelyDataSource {
   fun observeSupplierBills(userId: String): Flow<List<SupplierBill>>
   fun observeSuppliers(userId: String): Flow<List<Supplier>>
   fun observeMeta(userId: String): Flow<OperationsMeta?>
+  fun observeMetaForHub(userId: String, hubId: String): Flow<OperationsMeta?> = observeMeta(userId)
   fun observeRoutes(): Flow<List<DeliveryRoute>>
   suspend fun seedStarterDataIfNeeded(): Result<Unit>
   suspend fun seedRoutesIfNeeded(): Result<Unit>

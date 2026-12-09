@@ -24,18 +24,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddShoppingCart
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,8 +41,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,7 +63,9 @@ import com.example.data.model.CatalogProduct
 import com.example.data.model.OrderRecord
 import com.example.data.model.Shop
 import com.example.data.model.SnackCatalog
+import com.example.ui.components.HomelyDetailTopBar
 import com.example.ui.components.StandardCompactSearchBar
+import com.example.ui.components.StandardFilterChip
 import com.example.ui.components.formatInr
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -147,32 +144,12 @@ fun PlaceOrderScreen(
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     topBar = {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        TopAppBar(
-          colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-          ),
-          title = {
-            Column {
-              Text(
-                text = if (isEditMode) "Edit Order" else "Place Order",
-                style = MaterialTheme.typography.titleLarge,
-              )
-              Text(
-                text = if (isEditMode) "${existingOrder?.orderCode} • ${shop.name}" else "${shop.shopCode} • ${shop.name}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          },
-          navigationIcon = {
-            IconButton(onClick = onBack) {
-              Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-            }
-          },
-        )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-      }
+      HomelyDetailTopBar(
+        title = if (isEditMode) "Edit Order" else "Place Order",
+        subtitle = if (isEditMode) "${existingOrder?.orderCode} • ${shop.name}" else "${shop.shopCode} • ${shop.name}",
+        leadingIcon = Icons.Rounded.AddShoppingCart,
+        onBack = onBack,
+      )
     },
     bottomBar = {
       Surface(
@@ -300,28 +277,10 @@ fun PlaceOrderScreen(
         ) {
           categoryOptions.forEach { category ->
             val isSelected = selectedCategory == category
-            FilterChip(
+            StandardFilterChip(
+              label = category,
               selected = isSelected,
               onClick = { selectedCategory = category },
-              colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                containerColor = MaterialTheme.colorScheme.surface,
-                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-              ),
-              border = FilterChipDefaults.filterChipBorder(
-                enabled = true,
-                selected = isSelected,
-                borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-              ),
-              label = {
-                Text(
-                  text = category,
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                )
-              },
-              modifier = Modifier.height(34.dp),
             )
           }
         }

@@ -9,11 +9,13 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
+import com.example.data.model.HubCatalog
+import com.example.data.model.HubProfile
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class ServerSettings(
@@ -50,6 +52,79 @@ class ServerConfigStore(private val context: Context) {
 
   val stockPendingReasonsFlow: Flow<Map<String, String>> = dataStore.data.map { prefs ->
     decodeStringMap(prefs[KEY_STOCK_PENDING_REASONS])
+  }
+
+  val hubsFlow: Flow<List<HubProfile>> = dataStore.data.map { prefs ->
+    decodeHubs(prefs[KEY_HUBS_JSON])
+  }
+
+  val activeHubIdFlow: Flow<String> = dataStore.data.map { prefs ->
+    val hubs = decodeHubs(prefs[KEY_HUBS_JSON])
+    val candidate = HubCatalog.normalizeHubId(prefs[KEY_ACTIVE_HUB_ID])
+    if (hubs.any { it.id == candidate }) candidate else HubCatalog.DEFAULT_HUB_ID
+  }
+
+  val activeHubFlow: Flow<HubProfile> = dataStore.data.map { prefs ->
+    val hubs = decodeHubs(prefs[KEY_HUBS_JSON])
+    val activeId = HubCatalog.normalizeHubId(prefs[KEY_ACTIVE_HUB_ID])
+    hubs.firstOrNull { it.id == activeId } ?: hubs.firstOrNull() ?: HubCatalog.DEFAULT_HUB
+  }
+
+  suspend fun getCurrentHubs(): List<HubProfile> = hubsFlow.first()
+
+  suspend fun getCurrentActiveHubId(): String = activeHubIdFlow.first()
+
+  suspend fun getCurrentActiveHub(): HubProfile = activeHubFlow.first()
+
+  suspend fun setActiveHub(hubId: String) {
+    val cleanId = HubCatalog.normalizeHubId(hubId)
+    dataStore.edit { prefs ->
+      val hubs = decodeHubs(prefs[KEY_HUBS_JSON])
+      prefs[KEY_ACTIVE_HUB_ID] = if (hubs.any { it.id == cleanId }) cleanId else HubCatalog.DEFAULT_HUB_ID
+    }
+  }
+
+  suspend fun upsertHub(hub: HubProfile): HubProfile {
+    val cleanId = HubCatalog.normalizeHubId(hub.id)
+    val sanitized = hub.copy(
+      id = cleanId,
+      name = hub.name.trim().ifBlank { HubCatalog.DEFAULT_HUB_NAME },
+      code = hub.code.trim().ifBlank { HubCatalog.DEFAULT_HUB_CODE }.uppercase(),
+      city = hub.city.trim(),
+      state = hub.state.trim(),
+      address = hub.address.trim(),
+      isDefault = cleanId == HubCatalog.DEFAULT_HUB_ID,
+      updatedAtMillis = System.currentTimeMillis(),
+    )
+    dataStore.edit { prefs ->
+      val existing = decodeHubs(prefs[KEY_HUBS_JSON]).toMutableList()
+      val idx = existing.indexOfFirst { it.id == cleanId }
+      if (idx >= 0) {
+        existing[idx] = sanitized
+      } else {
+        existing.add(sanitized)
+      }
+      prefs[KEY_HUBS_JSON] = encodeHubs(existing)
+    }
+    return sanitized
+  }
+
+  suspend fun deleteHub(hubId: String): Boolean {
+    val cleanId = HubCatalog.normalizeHubId(hubId)
+    if (cleanId == HubCatalog.DEFAULT_HUB_ID) return false
+    var removed = false
+    dataStore.edit { prefs ->
+      val existing = decodeHubs(prefs[KEY_HUBS_JSON]).toMutableList()
+      removed = existing.removeAll { it.id == cleanId }
+      if (removed) {
+        prefs[KEY_HUBS_JSON] = encodeHubs(existing)
+        val activeId = HubCatalog.normalizeHubId(prefs[KEY_ACTIVE_HUB_ID])
+        if (activeId == cleanId) {
+          prefs[KEY_ACTIVE_HUB_ID] = HubCatalog.DEFAULT_HUB_ID
+        }
+      }
+    }
+    return removed
   }
 
   suspend fun getCurrentSettings(): ServerSettings = settingsFlow.first()
@@ -145,6 +220,8 @@ class ServerConfigStore(private val context: Context) {
     private val KEY_LAST_SYNC_SUMMARY = stringPreferencesKey("last_sync_summary")
     private val KEY_PACKED_ORDER_OVERRIDES = stringPreferencesKey("packed_order_overrides")
     private val KEY_STOCK_PENDING_REASONS = stringPreferencesKey("stock_pending_reasons")
+    private val KEY_HUBS_JSON = stringPreferencesKey("hubs_json")
+    private val KEY_ACTIVE_HUB_ID = stringPreferencesKey("active_hub_id")
 
     private val dataStores = ConcurrentHashMap<String, DataStore<Preferences>>()
 
@@ -194,6 +271,65 @@ class ServerConfigStore(private val context: Context) {
       val json = JSONObject()
       map.forEach { (k, v) -> json.put(k, v) }
       return json.toString()
+    }
+
+    private fun decodeHubs(raw: String?): List<HubProfile> {
+      val parsed = if (raw.isNullOrBlank()) {
+        emptyList()
+      } else {
+        runCatching {
+          val arr = JSONArray(raw)
+          buildList {
+            for (i in 0 until arr.length()) {
+              val obj = arr.optJSONObject(i) ?: continue
+              val id = HubCatalog.normalizeHubId(obj.optString("id", ""))
+              val name = obj.optString("name", "").trim()
+              if (name.isNotEmpty()) {
+                add(
+                  HubProfile(
+                    id = id,
+                    userId = obj.optString("userId", ""),
+                    name = name,
+                    code = obj.optString("code", HubCatalog.DEFAULT_HUB_CODE),
+                    city = obj.optString("city", ""),
+                    state = obj.optString("state", ""),
+                    address = obj.optString("address", ""),
+                    latitude = obj.optDouble("latitude", HubCatalog.DEFAULT_HUB_LAT),
+                    longitude = obj.optDouble("longitude", HubCatalog.DEFAULT_HUB_LNG),
+                    isDefault = id == HubCatalog.DEFAULT_HUB_ID,
+                    updatedAtMillis = obj.optLong("updatedAtMillis", 0L),
+                  )
+                )
+              }
+            }
+          }
+        }.getOrDefault(emptyList())
+      }
+      val hasDefault = parsed.any { it.id == HubCatalog.DEFAULT_HUB_ID }
+      val withDefault = if (hasDefault) parsed else listOf(HubCatalog.DEFAULT_HUB) + parsed
+      return withDefault.distinctBy { it.id }
+    }
+
+    private fun encodeHubs(hubs: List<HubProfile>): String {
+      val arr = JSONArray()
+      hubs.distinctBy { it.id }.forEach { hub ->
+        arr.put(
+          JSONObject().apply {
+            put("id", HubCatalog.normalizeHubId(hub.id))
+            put("userId", hub.userId)
+            put("name", hub.name)
+            put("code", hub.code)
+            put("city", hub.city)
+            put("state", hub.state)
+            put("address", hub.address)
+            put("latitude", hub.latitude)
+            put("longitude", hub.longitude)
+            put("isDefault", hub.id == HubCatalog.DEFAULT_HUB_ID)
+            put("updatedAtMillis", hub.updatedAtMillis)
+          }
+        )
+      }
+      return arr.toString()
     }
 
     fun normalizeServerUrl(raw: String): String {

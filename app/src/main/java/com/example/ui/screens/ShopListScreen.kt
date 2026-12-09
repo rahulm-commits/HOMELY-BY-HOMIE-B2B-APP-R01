@@ -75,11 +75,15 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
 import com.example.data.model.RoutesCatalog
 import com.example.data.model.Shop
 import com.example.data.model.ShopStatus
 import com.example.ui.components.CompactDropdownMenuItem
+import com.example.ui.components.HomelyModuleTopBar
 import com.example.ui.components.StandardCompactSearchBar
+import com.example.ui.components.StandardEmptyStateCard
+import com.example.ui.components.StandardFilterChip
 import com.example.ui.components.StandardRouteDropdown
 import com.example.ui.components.openDialer
 import com.example.ui.components.openWhatsApp
@@ -106,6 +110,8 @@ fun ShopListScreen(
   onAddShopClick: () -> Unit,
   onEditShopClick: (Shop) -> Unit,
   onChangeShopStatus: (shopId: String, newStatus: String, feedback: String) -> Unit,
+  activeHubName: String = HubCatalog.DEFAULT_HUB_NAME,
+  onOpenHubSwitcher: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -157,148 +163,95 @@ fun ShopListScreen(
     ) {
       // Scrollable Top Summary & Route Selector
       item(key = "shop_top_header") {
-        Surface(
-          color = MaterialTheme.colorScheme.surface,
-          tonalElevation = 0.dp,
-          modifier = Modifier.fillMaxWidth(),
+        HomelyModuleTopBar(
+          title = "Registered Shops",
+          hubName = activeHubName,
+          onHubClick = onOpenHubSwitcher,
+          hubTestTag = "shop_hub_pill",
+          subtitle = "Store directory • ${routes.size} routes",
+          onSyncClick = onOpenSyncServers,
+          syncTestTag = "shop_sync_servers_button",
+          syncContentDescription = "Open Phone Queue and Servers",
+          pendingSyncCount = offlinePendingCount,
+          syncPillLabel = when {
+            offlinePendingCount > 0 -> "Queue ($offlinePendingCount)"
+            laptopServerEnabled -> "Servers"
+            else -> "Sync"
+          },
+          syncHealthy = offlinePendingCount == 0,
+          showBottomDivider = false,
         ) {
-          Column(
-            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+            val badgeTextStyle = TextStyle(
+              fontFamily = PlusJakartaFontFamily,
+              fontWeight = FontWeight.SemiBold,
+              fontSize = 11.sp,
+              lineHeight = 14.sp,
+              platformStyle = PlatformTextStyle(includeFontPadding = false),
+            )
+            Surface(
+              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+              shape = RoundedCornerShape(999.dp),
+              modifier = Modifier
+                .heightIn(min = 22.dp, max = 28.dp)
+                .testTag("shop_count_badge"),
             ) {
-              Text(
-                text = "Registered Shops",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                  .weight(1f)
-                  .padding(end = 8.dp),
-              )
-
               Box(
-                modifier = Modifier
-                  .minimumInteractiveComponentSize()
-                  .heightIn(min = 48.dp)
-                  .clip(RoundedCornerShape(999.dp))
-                  .clickable(onClick = onOpenSyncServers)
-                  .testTag("shop_sync_servers_button"),
                 contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
               ) {
-                Surface(
-                  color = if (offlinePendingCount > 0) MaterialTheme.semanticColors.warningContainer else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
-                  shape = RoundedCornerShape(999.dp),
-                ) {
-                  Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Rounded.Sync,
-                      contentDescription = "Open Phone Queue and Servers",
-                      tint = if (offlinePendingCount > 0) MaterialTheme.semanticColors.warning else MaterialTheme.colorScheme.primary,
-                      modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                      text = if (offlinePendingCount > 0) {
-                        "Queue ($offlinePendingCount)"
-                      } else if (laptopServerEnabled) {
-                        "Servers"
-                      } else {
-                        "Sync"
-                      },
-                      style = MaterialTheme.typography.labelSmall,
-                      fontWeight = FontWeight.SemiBold,
-                      color = if (offlinePendingCount > 0) MaterialTheme.semanticColors.warning else MaterialTheme.colorScheme.onPrimaryContainer,
-                      maxLines = 1,
-                      softWrap = false,
-                    )
-                  }
-                }
+                Text(
+                  text = "$registeredCount shops",
+                  style = badgeTextStyle,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  maxLines = 1,
+                  softWrap = false,
+                )
               }
             }
-
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              val badgeTextStyle = TextStyle(
-                fontFamily = PlusJakartaFontFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-              )
+            if (offlinePendingCount > 0) {
               Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                color = MaterialTheme.semanticColors.warningContainer,
                 shape = RoundedCornerShape(999.dp),
                 modifier = Modifier
                   .heightIn(min = 22.dp, max = 28.dp)
-                  .testTag("shop_count_badge"),
+                  .testTag("shop_pending_badge"),
               ) {
-                Box(
-                  contentAlignment = Alignment.Center,
+                Row(
                   modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                  Icon(
+                    imageVector = Icons.Rounded.CloudOff,
+                    contentDescription = null,
+                    tint = MaterialTheme.semanticColors.warning,
+                    modifier = Modifier.size(12.dp),
+                  )
                   Text(
-                    text = "$registeredCount shops",
+                    text = "$offlinePendingCount pending",
                     style = badgeTextStyle,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.semanticColors.warning,
                     maxLines = 1,
                     softWrap = false,
                   )
                 }
               }
-              if (offlinePendingCount > 0) {
-                Surface(
-                  color = MaterialTheme.semanticColors.warningContainer,
-                  shape = RoundedCornerShape(999.dp),
-                  modifier = Modifier
-                    .heightIn(min = 22.dp, max = 28.dp)
-                    .testTag("shop_pending_badge"),
-                ) {
-                  Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Rounded.CloudOff,
-                      contentDescription = null,
-                      tint = MaterialTheme.semanticColors.warning,
-                      modifier = Modifier.size(12.dp),
-                    )
-                    Text(
-                      text = "$offlinePendingCount pending",
-                      style = badgeTextStyle,
-                      color = MaterialTheme.semanticColors.warning,
-                      maxLines = 1,
-                      softWrap = false,
-                    )
-                  }
-                }
-              }
             }
-
-            // Standard Route Selection Dropdown (matching OrderScreen)
-            StandardRouteDropdown(
-              selectedRoute = selectedRoute,
-              routes = routes,
-              onRouteSelected = { selectedRoute = it },
-              fieldTestTag = "shop_route_filter",
-            )
           }
+
+          StandardRouteDropdown(
+            selectedRoute = selectedRoute,
+            routes = routes,
+            onRouteSelected = { selectedRoute = it },
+            fieldTestTag = "shop_route_filter",
+          )
         }
       }
 
@@ -331,31 +284,11 @@ fun ShopListScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
               ) {
                 ShopSectionTab.entries.forEach { tab ->
-                  val isSelected = selectedTab == tab
-                  FilterChip(
-                    selected = isSelected,
+                  StandardFilterChip(
+                    label = tab.label,
+                    selected = selectedTab == tab,
                     onClick = { selectedTab = tab },
-                    colors = FilterChipDefaults.filterChipColors(
-                      selectedContainerColor = MaterialTheme.colorScheme.primary,
-                      selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                      containerColor = MaterialTheme.colorScheme.surface,
-                      labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                      enabled = true,
-                      selected = isSelected,
-                      borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                    ),
-                    label = {
-                      Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                      )
-                    },
-                    modifier = Modifier
-                      .height(34.dp)
-                      .testTag("shop_tab_${tab.name.lowercase()}"),
+                    modifier = Modifier.testTag("shop_tab_${tab.name.lowercase()}"),
                   )
                 }
               }
@@ -367,33 +300,12 @@ fun ShopListScreen(
 
       if (filteredShops.isEmpty()) {
         item(key = "shops_empty_state") {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 24.dp, vertical = 48.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Column(
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Storefront,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                modifier = Modifier.size(56.dp),
-              )
-              Text(
-                text = "No shops in ${selectedTab.label}",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              Text(
-                text = "Tap Add Shop below to register a shop — works offline too.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
+          Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 16.dp)) {
+            StandardEmptyStateCard(
+              icon = Icons.Rounded.Storefront,
+              title = "No shops in ${selectedTab.label}",
+              subtitle = "Tap Add Shop below to register a shop — works offline too.",
+            )
           }
         }
       } else {

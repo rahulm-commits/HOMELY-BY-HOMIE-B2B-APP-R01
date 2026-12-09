@@ -76,10 +76,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.model.HubCatalog
 import com.example.data.model.Supplier
 import com.example.data.model.SupplierCatalogHelper
 import com.example.data.model.SupplierStatus
+import com.example.ui.components.HomelyModuleTopBar
 import com.example.ui.components.StandardCompactSearchBar
+import com.example.ui.components.StandardEmptyStateCard
+import com.example.ui.components.StandardFilterChip
 import com.example.ui.components.openDialer
 import com.example.ui.components.openWhatsApp
 import com.example.ui.components.rememberFileExistsAsync
@@ -104,6 +108,8 @@ fun SuppliersScreen(
   onEditSupplierClick: (Supplier) -> Unit,
   onChangeSupplierStatus: (supplierId: String, newStatus: String, feedbackLabel: String) -> Unit,
   onNavigateToSupplierPayouts: () -> Unit = {},
+  activeHubName: String = HubCatalog.DEFAULT_HUB_NAME,
+  onOpenHubSwitcher: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -182,143 +188,31 @@ fun SuppliersScreen(
     ) {
       // Scrollable top header bar & metrics badges
       item(key = "supplier_top_header") {
-        Surface(
-          color = MaterialTheme.colorScheme.surface,
-          tonalElevation = 0.dp,
-          shadowElevation = 1.dp,
-          modifier = Modifier.fillMaxWidth(),
+        HomelyModuleTopBar(
+          title = "Suppliers",
+          hubName = activeHubName,
+          onHubClick = onOpenHubSwitcher,
+          hubTestTag = "suppliers_hub_pill",
+          subtitle = "${nonDeleted.size} suppliers • $alertCount alerts",
+          onSearchClick = { searchFocusRequester.requestFocus() },
+          searchTestTag = "supplier_header_search_button",
+          searchContentDescription = "Focus supplier search",
+          notificationCount = alertCount,
+          onNotificationsClick = { showAlertsDialog = true },
+          notificationsTestTag = "supplier_alerts_button",
+          notificationsContentDescription = "Supplier alerts",
+          onSyncClick = onOpenSyncServers,
+          syncTestTag = "supplier_sync_button",
+          syncContentDescription = "Sync status",
+          pendingSyncCount = pendingQueueCount,
+          syncPillLabel = if (pendingQueueCount > 0) "Queue ($pendingQueueCount)" else "Sync",
+          syncHealthy = pendingQueueCount == 0,
         ) {
-          Column(modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = "HOMELY BY HOMIE",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.secondary,
-              )
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-              ) {
-                Text(
-                  text = "Suppliers",
-                  style = MaterialTheme.typography.titleLarge,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                  text = "• Kochi Central Hub",
-                  style = MaterialTheme.typography.bodySmall,
-                  fontWeight = FontWeight.Medium,
-                  color = MaterialTheme.colorScheme.secondary,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
-
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-              IconButton(
-                onClick = { searchFocusRequester.requestFocus() },
-                modifier = Modifier.testTag("supplier_header_search_button"),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Search,
-                  contentDescription = "Focus supplier search",
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-
-              Box(contentAlignment = Alignment.Center) {
-                IconButton(
-                  onClick = { showAlertsDialog = true },
-                  modifier = Modifier.testTag("supplier_alerts_button"),
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.Notifications,
-                    contentDescription = "Supplier alerts",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-                if (alertCount > 0) {
-                  Surface(
-                    color = MaterialTheme.semanticColors.danger,
-                    shape = CircleShape,
-                    modifier = Modifier
-                      .align(Alignment.TopEnd)
-                      .padding(top = 6.dp, end = 6.dp)
-                      .size(16.dp),
-                  ) {
-                    Box(contentAlignment = Alignment.Center) {
-                      Text(
-                        text = alertCount.coerceAtMost(9).toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onError,
-                      )
-                    }
-                  }
-                }
-              }
-
-              Surface(
-                color = if (pendingQueueCount > 0) {
-                  MaterialTheme.semanticColors.warningContainer
-                } else {
-                  MaterialTheme.colorScheme.secondaryContainer
-                },
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier
-                  .clip(RoundedCornerShape(999.dp))
-                  .clickable(onClick = onOpenSyncServers)
-                  .testTag("supplier_sync_button"),
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.Sync,
-                    contentDescription = "Sync status",
-                    tint = if (pendingQueueCount > 0) {
-                      MaterialTheme.semanticColors.warning
-                    } else {
-                      MaterialTheme.colorScheme.secondary
-                    },
-                    modifier = Modifier.size(14.dp),
-                  )
-                  Text(
-                    text = if (pendingQueueCount > 0) "Queue ($pendingQueueCount)" else "Sync",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (pendingQueueCount > 0) {
-                      MaterialTheme.semanticColors.warning
-                    } else {
-                      MaterialTheme.colorScheme.onSecondaryContainer
-                    },
-                  )
-                }
-              }
-            }
-          }
-
           // Metrics Badges Ribbon
           Row(
             modifier = Modifier
               .fillMaxWidth()
-              .horizontalScroll(rememberScrollState())
-              .padding(horizontal = 12.dp, vertical = 3.dp),
+              .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
@@ -347,31 +241,6 @@ fun SuppliersScreen(
             }
 
             Surface(
-              color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-              shape = RoundedCornerShape(999.dp),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Hub,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.secondary,
-                  modifier = Modifier.size(14.dp),
-                )
-                Text(
-                  text = "Kochi Central Hub",
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.secondary,
-                )
-              }
-            }
-
-            Surface(
               color = MaterialTheme.colorScheme.surfaceVariant,
               shape = RoundedCornerShape(999.dp),
             ) {
@@ -393,9 +262,7 @@ fun SuppliersScreen(
                 )
               }
             }
-            // End of scrollable top header & metrics ribbon
           }
-        }
         }
       }
 
@@ -450,40 +317,14 @@ fun SuppliersScreen(
                   SupplierFilterTab.INACTIVE -> null
                 }
 
-                FilterChip(
+                StandardFilterChip(
+                  label = labelText,
                   selected = isSelected,
                   onClick = { selectedFilter = tab },
-                  leadingIcon = leadingIcon?.let { icon ->
-                    {
-                      Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                      )
-                    }
-                  },
-                  colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
-                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                  ),
-                  border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = isSelected,
-                    borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                  ),
-                  label = {
-                    Text(
-                      text = labelText,
-                      style = MaterialTheme.typography.labelMedium,
-                      fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                    )
-                  },
-                  modifier = Modifier
-                    .height(34.dp)
-                    .testTag("supplier_filter_${tab.name.lowercase()}"),
+                  leadingIcon = leadingIcon,
+                  selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                  selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
+                  modifier = Modifier.testTag("supplier_filter_${tab.name.lowercase()}"),
                 )
               }
 
@@ -519,65 +360,20 @@ fun SuppliersScreen(
           Box(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(20.dp),
-            contentAlignment = Alignment.Center,
+              .padding(horizontal = 12.dp, vertical = 14.dp),
           ) {
-            Card(
-              shape = RoundedCornerShape(18.dp),
-              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("no_suppliers_matched_card"),
-            ) {
-              Column(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                Surface(
-                  color = MaterialTheme.colorScheme.secondaryContainer,
-                  shape = CircleShape,
-                  modifier = Modifier.size(56.dp),
-                ) {
-                  Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                      imageVector = Icons.Rounded.SearchOff,
-                      contentDescription = null,
-                      tint = MaterialTheme.colorScheme.secondary,
-                      modifier = Modifier.size(28.dp),
-                    )
-                  }
-                }
-                Text(
-                  text = "No suppliers matched",
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                  text = "Try adjusting your search keywords, phone digits, or clear category filter pills.",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Button(
-                  onClick = {
-                    searchQuery = ""
-                    selectedFilter = SupplierFilterTab.ALL
-                  },
-                  shape = RoundedCornerShape(10.dp),
-                  colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.secondary,
-                    contentColor = MaterialTheme.colorScheme.onSecondary,
-                  ),
-                  modifier = Modifier.testTag("reset_supplier_filters_button"),
-                ) {
-                  Text("Reset Search Filters")
-                }
-              }
-            }
+            StandardEmptyStateCard(
+              icon = Icons.Rounded.SearchOff,
+              title = "No suppliers matched",
+              subtitle = "Try adjusting your search keywords, phone digits, or clear category filter pills.",
+              actionLabel = "Reset Search Filters",
+              actionTestTag = "reset_supplier_filters_button",
+              onActionClick = {
+                searchQuery = ""
+                selectedFilter = SupplierFilterTab.ALL
+              },
+              modifier = Modifier.testTag("no_suppliers_matched_card"),
+            )
           }
         }
       } else {

@@ -43,8 +43,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +73,7 @@ import com.example.data.model.RoutesCatalog
 import com.example.data.model.SupplierCatalogHelper
 import com.example.ui.components.CompactDropdownMenuItem
 import com.example.ui.components.RealOsmMapView
+import com.example.ui.components.StandardFilterChip
 import com.example.ui.components.rememberFileExistsAsync
 import com.example.ui.components.rememberThumbnailImageRequest
 import com.example.ui.theme.semanticColors
@@ -421,14 +420,12 @@ fun SupplierInfoSectionCard(
         ) {
           SupplierCatalogHelper.creditTermOptions.forEach { option ->
             val selected = creditTerms == option
-            FilterChip(
+            StandardFilterChip(
+              label = option,
               selected = selected,
               onClick = { onCreditTermsChange(option) },
-              colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
-              ),
-              label = { Text(option, style = MaterialTheme.typography.labelSmall) },
+              selectedContainerColor = MaterialTheme.colorScheme.secondary,
+              selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
             )
           }
         }

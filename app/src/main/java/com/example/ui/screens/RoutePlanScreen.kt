@@ -65,9 +65,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
+import com.example.data.model.HubProfile
 import com.example.data.model.RoutesCatalog
 import com.example.data.model.Shop
 import com.example.data.model.ShopStatus
+import com.example.ui.components.HomelyHeaderIconButton
+import com.example.ui.components.HomelyModuleTopBar
 import com.example.ui.components.StandardCompactSearchBar
 import com.example.ui.components.fetchCurrentDeviceLocation
 import com.example.ui.components.hasLocationPermission
@@ -86,6 +90,9 @@ fun RoutePlanScreen(
   onPendingStopOrderChanged: (Boolean) -> Unit = {},
   onPendingLeaveResolved: () -> Unit = {},
   onPendingLeaveCancelled: () -> Unit = {},
+  activeHub: HubProfile = HubCatalog.DEFAULT_HUB,
+  onOpenHubSwitcher: () -> Unit = {},
+  pendingQueueCount: Int = 0,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -120,6 +127,20 @@ fun RoutePlanScreen(
   var pendingStopOrdersByRouteId by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
   var showSaveStopOrderDialog by remember { mutableStateOf(false) }
   var pendingLocalLeaveAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+  var lastActiveHubId by remember { mutableStateOf(activeHub.id) }
+  LaunchedEffect(activeHub.id) {
+    if (lastActiveHubId != activeHub.id) {
+      lastActiveHubId = activeHub.id
+      selectedRouteId = RoutesCatalog.ALL
+      selectedShopId = null
+      editDraft = null
+      checkedShopIds = emptySet()
+      pendingStopOrdersByRouteId = emptyMap()
+      routeBeingEdited = null
+      routeManagingStops = null
+    }
+  }
 
   val effectiveRoutes = remember(routes, pendingStopOrdersByRouteId) {
     if (pendingStopOrdersByRouteId.isEmpty()) {
@@ -400,6 +421,8 @@ fun RoutePlanScreen(
         },
         onSaveMapEdit = saveMapEditDraft,
         focusShopTrigger = focusShopTrigger,
+        defaultCenterLat = activeHub.latitude,
+        defaultCenterLng = activeHub.longitude,
         modifier = Modifier.fillMaxSize(),
       )
     }
@@ -409,176 +432,64 @@ fun RoutePlanScreen(
         .fillMaxSize()
         .background(MaterialTheme.colorScheme.background),
     ) {
-      // Compact Header unified with OrderScreen & ShopListScreen
-      Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp,
-        shadowElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 12.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              modifier = Modifier.weight(1f),
-            ) {
-              Text(
-                text = "Route Planning",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
-                shape = RoundedCornerShape(999.dp),
-              ) {
-                Text(
-                  text = "${routes.size} routes • ${activeShops.size} shops",
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.onPrimaryContainer,
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-              }
-            }
-
-            Row(
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              if (pendingStopOrdersByRouteId.isNotEmpty()) {
-                Surface(
-                  color = MaterialTheme.colorScheme.primary,
-                  shape = CircleShape,
-                  shadowElevation = 2.dp,
-                  modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = commitPendingStopOrders)
-                    .testTag("route_top_save_order_button"),
-                ) {
-                  Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                      imageVector = Icons.Rounded.Save,
-                      contentDescription = "Save rearranged shop order",
-                      tint = MaterialTheme.colorScheme.onPrimary,
-                      modifier = Modifier.size(20.dp),
-                    )
-                  }
-                }
-              }
-
-              Surface(
-                color = if (showTopSearch) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                shape = CircleShape,
-                modifier = Modifier
-                  .size(38.dp)
-                  .clip(CircleShape)
-                  .clickable {
-                    showTopSearch = !showTopSearch
-                    if (!showTopSearch) topSearchQuery = ""
-                  }
-                  .testTag("route_top_search_button"),
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = "Search Routes and Stores",
-                    tint = if (showTopSearch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(21.dp),
-                  )
-                }
-              }
-
-              Box(
-                modifier = Modifier
-                  .size(38.dp)
-                  .clip(CircleShape)
-                  .clickable {
-                    activeDrawerTab = DispatchDrawerTab.UNALLOCATED
-                    drawerTargetFraction = DRAWER_FULL_EXPANDED_FRACTION
-                  }
-                  .testTag("route_notifications_button"),
-                contentAlignment = Alignment.Center,
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Notifications,
-                  contentDescription = "Pending route allocations",
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.size(21.dp),
-                )
-                if (unallocatedCount > 0) {
-                  Surface(
-                    color = MaterialTheme.colorScheme.error,
-                    shape = CircleShape,
-                    modifier = Modifier
-                      .align(Alignment.TopEnd)
-                      .offset(x = (-3).dp, y = 4.dp)
-                      .size(16.dp),
-                  ) {
-                    Box(contentAlignment = Alignment.Center) {
-                      Text(
-                        text = unallocatedCount.coerceAtMost(99).toString(),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onError,
-                      )
-                    }
-                  }
-                }
-              }
-
-              Spacer(modifier = Modifier.width(2.dp))
-              Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = CircleShape,
-                modifier = Modifier
-                  .size(36.dp)
-                  .clip(CircleShape)
-                  .clickable {
-                    if (pendingStopOrdersByRouteId.isNotEmpty()) {
-                      pendingLocalLeaveAction = onOpenSyncServers
-                      showSaveStopOrderDialog = true
-                    } else {
-                      onOpenSyncServers()
-                    }
-                  }
-                  .testTag("route_profile_sync_button"),
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    imageVector = Icons.Rounded.Sync,
-                    contentDescription = "Sync and Server Settings",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(19.dp),
-                  )
-                }
-              }
-            }
+      // Standardized Module Top Bar
+      HomelyModuleTopBar(
+        title = "Route Planning",
+        hubName = activeHub.name,
+        onHubClick = onOpenHubSwitcher,
+        hubTestTag = "route_hub_pill",
+        subtitle = "${routes.size} routes • ${activeShops.size} shops",
+        onSearchClick = {
+          showTopSearch = !showTopSearch
+          if (!showTopSearch) topSearchQuery = ""
+        },
+        isSearchActive = showTopSearch,
+        searchTestTag = "route_top_search_button",
+        searchContentDescription = "Search Routes and Stores",
+        notificationCount = unallocatedCount,
+        onNotificationsClick = {
+          activeDrawerTab = DispatchDrawerTab.UNALLOCATED
+          drawerTargetFraction = DRAWER_FULL_EXPANDED_FRACTION
+        },
+        notificationsTestTag = "route_notifications_button",
+        notificationsContentDescription = "Pending route allocations",
+        onSyncClick = {
+          if (pendingStopOrdersByRouteId.isNotEmpty()) {
+            pendingLocalLeaveAction = onOpenSyncServers
+            showSaveStopOrderDialog = true
+          } else {
+            onOpenSyncServers()
           }
-
-          AnimatedVisibility(visible = showTopSearch) {
+        },
+        syncTestTag = "route_profile_sync_button",
+        syncContentDescription = "Sync and Server Settings",
+        pendingSyncCount = pendingQueueCount,
+        extraActions = {
+          if (pendingStopOrdersByRouteId.isNotEmpty()) {
+            HomelyHeaderIconButton(
+              icon = Icons.Rounded.Save,
+              contentDescription = "Save rearranged shop order",
+              onClick = commitPendingStopOrders,
+              containerColor = MaterialTheme.colorScheme.primary,
+              tint = MaterialTheme.colorScheme.onPrimary,
+              modifier = Modifier.testTag("route_top_save_order_button"),
+            )
+          }
+        },
+        bottomContent = if (showTopSearch) {
+          {
             StandardCompactSearchBar(
               query = topSearchQuery,
               onQueryChange = { topSearchQuery = it },
               placeholder = "Filter map pins & routes by shop, code or city...",
               fieldTestTag = "route_top_search_input",
-              modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+              containerColor = MaterialTheme.colorScheme.surface,
             )
           }
-
-          HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-        }
-      }
+        } else {
+          null
+        },
+      )
 
       // Split-pane Body: Map on top + Expandable / Manually Slidable Shop List Drawer below
       BoxWithConstraints(
@@ -666,6 +577,8 @@ fun RoutePlanScreen(
               },
               onSaveMapEdit = saveMapEditDraft,
               focusShopTrigger = focusShopTrigger,
+              defaultCenterLat = activeHub.latitude,
+              defaultCenterLng = activeHub.longitude,
               modifier = Modifier.fillMaxSize(),
             )
           }
@@ -846,6 +759,8 @@ fun RoutePlanScreen(
       usedColorIndices = usedColors,
       assignedCratesCount = assignedCrates,
       nextRouteNumber = routes.size + 1,
+      activeHubId = activeHub.id,
+      activeHubCode = activeHub.code,
       onDismiss = { showRouteModal = false },
       onSaveRoute = { savedRoute ->
         val actionMsg = if (editing == null) {

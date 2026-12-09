@@ -702,4 +702,303 @@ class RoomOfflineFirestoreCacheTest {
       dbFile.delete()
     }
   }
+
+  @Test
+  fun migration9To10AddsHubIdColumnsAndRebuildsCachedMeta() {
+    val dbFile = File(context.cacheDir, "migration_v9_v10_${System.currentTimeMillis()}.db")
+    try {
+      val openHelper = FrameworkSQLiteOpenHelperFactory().create(
+        SupportSQLiteOpenHelper.Configuration.builder(context)
+          .name(dbFile.absolutePath)
+          .callback(object : SupportSQLiteOpenHelper.Callback(9) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `delivery_routes` (
+                  `id` TEXT NOT NULL, `name` TEXT NOT NULL, `vehicle` TEXT NOT NULL,
+                  `maxCrates` INTEGER NOT NULL, `driverName` TEXT NOT NULL, `driverPhone` TEXT NOT NULL,
+                  `dispatchWindow` TEXT NOT NULL, `stagingBay` TEXT NOT NULL, `colorIndex` INTEGER NOT NULL,
+                  `isActive` INTEGER NOT NULL, `stopOrderIdsCsv` TEXT NOT NULL, `updatedAtMillis` INTEGER NOT NULL,
+                  PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `pending_shops` (
+                  `localId` TEXT NOT NULL, `remoteShopId` TEXT NOT NULL, `isUpdate` INTEGER NOT NULL,
+                  `userId` TEXT NOT NULL, `shopCode` TEXT NOT NULL, `name` TEXT NOT NULL,
+                  `ownerName` TEXT NOT NULL, `phone` TEXT NOT NULL, `secondaryPhone` TEXT NOT NULL,
+                  `address` TEXT NOT NULL, `pinCode` TEXT NOT NULL, `routeId` TEXT NOT NULL,
+                  `photoUri` TEXT NOT NULL, `latitude` REAL NOT NULL, `longitude` REAL NOT NULL,
+                  `note` TEXT NOT NULL, `status` TEXT NOT NULL, `inquiryStatus` TEXT NOT NULL,
+                  `enquiryDate` TEXT NOT NULL, `callDate` TEXT NOT NULL, `lastOrderDate` TEXT NOT NULL,
+                  `lastCallDate` TEXT NOT NULL, `confirmedPriceNotes` TEXT NOT NULL, `mapsLink` TEXT NOT NULL,
+                  `addedBy` TEXT NOT NULL, `globalSynced` INTEGER NOT NULL, `localServerSynced` INTEGER NOT NULL,
+                  `lastError` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL,
+                  PRIMARY KEY(`localId`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `cached_shops` (
+                  `id` TEXT NOT NULL, `source` TEXT NOT NULL, `userId` TEXT NOT NULL,
+                  `shopCode` TEXT NOT NULL, `name` TEXT NOT NULL, `ownerName` TEXT NOT NULL,
+                  `phone` TEXT NOT NULL, `secondaryPhone` TEXT NOT NULL, `address` TEXT NOT NULL,
+                  `pinCode` TEXT NOT NULL, `routeId` TEXT NOT NULL, `photoUri` TEXT NOT NULL,
+                  `latitude` REAL NOT NULL, `longitude` REAL NOT NULL, `note` TEXT NOT NULL,
+                  `status` TEXT NOT NULL, `inquiryStatus` TEXT NOT NULL, `enquiryDate` TEXT NOT NULL,
+                  `callDate` TEXT NOT NULL, `lastOrderDate` TEXT NOT NULL, `lastCallDate` TEXT NOT NULL,
+                  `confirmedPriceNotes` TEXT NOT NULL, `mapsLink` TEXT NOT NULL, `addedBy` TEXT NOT NULL,
+                  `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `pending_orders` (
+                  `localId` TEXT NOT NULL, `orderCode` TEXT NOT NULL, `userId` TEXT NOT NULL,
+                  `shopId` TEXT NOT NULL, `shopCode` TEXT NOT NULL, `shopName` TEXT NOT NULL,
+                  `routeId` TEXT NOT NULL, `status` TEXT NOT NULL, `totalAmount` REAL NOT NULL,
+                  `itemCount` INTEGER NOT NULL, `itemsSummary` TEXT NOT NULL, `orderDate` TEXT NOT NULL,
+                  `note` TEXT NOT NULL, `isUpdate` INTEGER NOT NULL, `pendingDelete` INTEGER NOT NULL,
+                  `globalSynced` INTEGER NOT NULL, `localServerSynced` INTEGER NOT NULL,
+                  `lastError` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL, PRIMARY KEY(`localId`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `cached_orders` (
+                  `id` TEXT NOT NULL, `source` TEXT NOT NULL, `userId` TEXT NOT NULL,
+                  `orderCode` TEXT NOT NULL, `shopId` TEXT NOT NULL, `shopCode` TEXT NOT NULL,
+                  `shopName` TEXT NOT NULL, `routeId` TEXT NOT NULL, `status` TEXT NOT NULL,
+                  `totalAmount` REAL NOT NULL, `itemCount` INTEGER NOT NULL, `itemsSummary` TEXT NOT NULL,
+                  `orderDate` TEXT NOT NULL, `note` TEXT NOT NULL, `updatedAtMillis` INTEGER NOT NULL,
+                  PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `cached_stocks` (
+                  `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `productCode` TEXT NOT NULL,
+                  `productName` TEXT NOT NULL, `packSize` TEXT NOT NULL, `category` TEXT NOT NULL,
+                  `quantity` INTEGER NOT NULL, `minThreshold` INTEGER NOT NULL, `unitPrice` REAL NOT NULL,
+                  `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `pending_stock_updates` (
+                  `stockId` TEXT NOT NULL, `userId` TEXT NOT NULL, `productName` TEXT NOT NULL,
+                  `newQuantity` INTEGER NOT NULL, `globalSynced` INTEGER NOT NULL, `lastError` TEXT NOT NULL,
+                  `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`stockId`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `cached_products` (
+                  `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `productCode` TEXT NOT NULL,
+                  `sku` TEXT NOT NULL, `barcode` TEXT NOT NULL, `name` TEXT NOT NULL,
+                  `category` TEXT NOT NULL, `brand` TEXT NOT NULL, `baseUnit` TEXT NOT NULL,
+                  `sellingUnit` TEXT NOT NULL, `casePack` TEXT NOT NULL, `packSize` TEXT NOT NULL,
+                  `wholesalePrice` REAL NOT NULL, `mrp` REAL NOT NULL, `stockQuantity` INTEGER NOT NULL,
+                  `minThreshold` INTEGER NOT NULL, `photoUri` TEXT NOT NULL, `notes` TEXT NOT NULL,
+                  `status` TEXT NOT NULL, `salesVelocity` INTEGER NOT NULL, `hasVariants` INTEGER NOT NULL,
+                  `variantsJson` TEXT NOT NULL, `addedDate` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL,
+                  `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `pending_products` (
+                  `localId` TEXT NOT NULL, `remoteProductId` TEXT NOT NULL, `isUpdate` INTEGER NOT NULL,
+                  `userId` TEXT NOT NULL, `productCode` TEXT NOT NULL, `sku` TEXT NOT NULL,
+                  `barcode` TEXT NOT NULL, `name` TEXT NOT NULL, `category` TEXT NOT NULL,
+                  `brand` TEXT NOT NULL, `baseUnit` TEXT NOT NULL, `sellingUnit` TEXT NOT NULL,
+                  `casePack` TEXT NOT NULL, `packSize` TEXT NOT NULL, `wholesalePrice` REAL NOT NULL,
+                  `mrp` REAL NOT NULL, `stockQuantity` INTEGER NOT NULL, `minThreshold` INTEGER NOT NULL,
+                  `photoUri` TEXT NOT NULL, `notes` TEXT NOT NULL, `status` TEXT NOT NULL,
+                  `salesVelocity` INTEGER NOT NULL, `hasVariants` INTEGER NOT NULL, `variantsJson` TEXT NOT NULL,
+                  `addedDate` TEXT NOT NULL, `globalSynced` INTEGER NOT NULL, `lastError` TEXT NOT NULL,
+                  `createdAtMillis` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`localId`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `cached_payments` (
+                  `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `receiptCode` TEXT NOT NULL,
+                  `direction` TEXT NOT NULL, `partyId` TEXT NOT NULL, `partyCode` TEXT NOT NULL,
+                  `partyName` TEXT NOT NULL, `contactName` TEXT NOT NULL, `phone` TEXT NOT NULL,
+                  `invoiceRef` TEXT NOT NULL, `amount` REAL NOT NULL, `paymentMethod` TEXT NOT NULL,
+                  `referenceNumber` TEXT NOT NULL, `paymentDate` TEXT NOT NULL, `recordedBy` TEXT NOT NULL,
+                  `note` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL,
+                  PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `pending_payments` (
+                  `localId` TEXT NOT NULL, `remotePaymentId` TEXT NOT NULL, `isUpdate` INTEGER NOT NULL,
+                  `userId` TEXT NOT NULL, `receiptCode` TEXT NOT NULL, `direction` TEXT NOT NULL,
+                  `partyId` TEXT NOT NULL, `partyCode` TEXT NOT NULL, `partyName` TEXT NOT NULL,
+                  `contactName` TEXT NOT NULL, `phone` TEXT NOT NULL, `invoiceRef` TEXT NOT NULL,
+                  `amount` REAL NOT NULL, `paymentMethod` TEXT NOT NULL, `referenceNumber` TEXT NOT NULL,
+                  `paymentDate` TEXT NOT NULL, `recordedBy` TEXT NOT NULL, `note` TEXT NOT NULL,
+                  `globalSynced` INTEGER NOT NULL, `lastError` TEXT NOT NULL,
+                  `createdAtMillis` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`localId`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `cached_supplier_bills` (
+                  `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `supplierCode` TEXT NOT NULL,
+                  `supplierName` TEXT NOT NULL, `contactPerson` TEXT NOT NULL, `phone` TEXT NOT NULL,
+                  `location` TEXT NOT NULL, `category` TEXT NOT NULL, `billNumber` TEXT NOT NULL,
+                  `totalBilled` REAL NOT NULL, `paidAmount` REAL NOT NULL, `billDate` TEXT NOT NULL,
+                  `dueDate` TEXT NOT NULL, `status` TEXT NOT NULL, `notes` TEXT NOT NULL,
+                  `createdAtMillis` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `pending_supplier_bills` (
+                  `localId` TEXT NOT NULL, `remoteBillId` TEXT NOT NULL, `isUpdate` INTEGER NOT NULL,
+                  `userId` TEXT NOT NULL, `supplierCode` TEXT NOT NULL, `supplierName` TEXT NOT NULL,
+                  `contactPerson` TEXT NOT NULL, `phone` TEXT NOT NULL, `location` TEXT NOT NULL,
+                  `category` TEXT NOT NULL, `billNumber` TEXT NOT NULL, `totalBilled` REAL NOT NULL,
+                  `paidAmount` REAL NOT NULL, `billDate` TEXT NOT NULL, `dueDate` TEXT NOT NULL,
+                  `status` TEXT NOT NULL, `notes` TEXT NOT NULL, `globalSynced` INTEGER NOT NULL,
+                  `lastError` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL,
+                  PRIMARY KEY(`localId`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `cached_suppliers` (
+                  `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `supplierCode` TEXT NOT NULL,
+                  `name` TEXT NOT NULL, `category` TEXT NOT NULL, `contactPerson` TEXT NOT NULL,
+                  `contactRole` TEXT NOT NULL, `altContactPerson` TEXT NOT NULL, `phone` TEXT NOT NULL,
+                  `altPhone` TEXT NOT NULL, `email` TEXT NOT NULL, `address` TEXT NOT NULL,
+                  `pinCode` TEXT NOT NULL, `mapsLink` TEXT NOT NULL, `latitude` REAL NOT NULL,
+                  `longitude` REAL NOT NULL, `photoUri` TEXT NOT NULL, `gstin` TEXT NOT NULL,
+                  `kycVerified` INTEGER NOT NULL, `creditTerms` TEXT NOT NULL,
+                  `confirmedPriceNotes` TEXT NOT NULL, `notes` TEXT NOT NULL, `status` TEXT NOT NULL,
+                  `addedDate` TEXT NOT NULL, `addedBy` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL,
+                  `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `pending_suppliers` (
+                  `localId` TEXT NOT NULL, `remoteSupplierId` TEXT NOT NULL, `isUpdate` INTEGER NOT NULL,
+                  `userId` TEXT NOT NULL, `supplierCode` TEXT NOT NULL, `name` TEXT NOT NULL,
+                  `category` TEXT NOT NULL, `contactPerson` TEXT NOT NULL, `contactRole` TEXT NOT NULL,
+                  `altContactPerson` TEXT NOT NULL, `phone` TEXT NOT NULL, `altPhone` TEXT NOT NULL,
+                  `email` TEXT NOT NULL, `address` TEXT NOT NULL, `pinCode` TEXT NOT NULL,
+                  `mapsLink` TEXT NOT NULL, `latitude` REAL NOT NULL, `longitude` REAL NOT NULL,
+                  `photoUri` TEXT NOT NULL, `gstin` TEXT NOT NULL, `kycVerified` INTEGER NOT NULL,
+                  `creditTerms` TEXT NOT NULL, `confirmedPriceNotes` TEXT NOT NULL, `notes` TEXT NOT NULL,
+                  `status` TEXT NOT NULL, `addedDate` TEXT NOT NULL, `addedBy` TEXT NOT NULL,
+                  `globalSynced` INTEGER NOT NULL, `lastError` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL,
+                  `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`localId`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `pending_routes` (
+                  `routeId` TEXT NOT NULL, `isUpdate` INTEGER NOT NULL, `userId` TEXT NOT NULL,
+                  `name` TEXT NOT NULL, `vehicle` TEXT NOT NULL, `maxCrates` INTEGER NOT NULL,
+                  `driverName` TEXT NOT NULL, `driverPhone` TEXT NOT NULL, `dispatchWindow` TEXT NOT NULL,
+                  `stagingBay` TEXT NOT NULL, `colorIndex` INTEGER NOT NULL, `isActive` INTEGER NOT NULL,
+                  `stopOrderIdsCsv` TEXT NOT NULL, `globalSynced` INTEGER NOT NULL, `localServerSynced` INTEGER NOT NULL,
+                  `lastError` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL,
+                  PRIMARY KEY(`routeId`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `cached_meta` (
+                  `userId` TEXT NOT NULL, `shopRegTarget` INTEGER NOT NULL, `vehiclesToDispatch` INTEGER NOT NULL,
+                  `vehiclesOnRoad` INTEGER NOT NULL, `returnsCollected` INTEGER NOT NULL,
+                  `toCollectAmount` REAL NOT NULL, `toCollectShops` INTEGER NOT NULL,
+                  `toSuppliersAmount` REAL NOT NULL, `toSuppliersCount` INTEGER NOT NULL,
+                  `seeded` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`userId`)
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                INSERT INTO `delivery_routes` VALUES (
+                  'R01', 'Route 1', 'Tata Ace', 30, 'Driver', '9999999999',
+                  '06:30', 'Bay 1', 0, 1, '', 1000
+                )
+                """.trimIndent()
+              )
+              db.execSQL(
+                """
+                INSERT INTO `cached_meta` VALUES (
+                  'uid_v9', 15, 4, 2, 3, 25000.0, 8, 12000.0, 3, 1, 2000
+                )
+                """.trimIndent()
+              )
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+          })
+          .build()
+      )
+      val sqlite = openHelper.writableDatabase
+      HomelyDatabase.MIGRATION_9_10.migrate(sqlite)
+
+      val tablesWithHubId = listOf(
+        "delivery_routes", "pending_shops", "cached_shops", "pending_orders", "cached_orders",
+        "cached_stocks", "pending_stock_updates", "cached_products", "pending_products",
+        "cached_payments", "pending_payments", "cached_supplier_bills", "pending_supplier_bills",
+        "cached_suppliers", "pending_suppliers", "pending_routes", "cached_meta",
+      )
+      tablesWithHubId.forEach { table ->
+        val cursor = sqlite.query("PRAGMA table_info(`$table`)")
+        val cols = mutableSetOf<String>()
+        val nameIdx = cursor.getColumnIndexOrThrow("name")
+        while (cursor.moveToNext()) {
+          cols.add(cursor.getString(nameIdx))
+        }
+        cursor.close()
+        assertTrue("Expected hubId column on $table", cols.contains("hubId"))
+      }
+
+      val routeCursor = sqlite.query("SELECT `hubId` FROM `delivery_routes` WHERE `id` = 'R01'")
+      assertTrue(routeCursor.moveToFirst())
+      assertEquals("hub_kochi_central", routeCursor.getString(0))
+      routeCursor.close()
+
+      val metaCursor = sqlite.query(
+        "SELECT `cacheKey`, `userId`, `hubId`, `shopRegTarget` FROM `cached_meta` WHERE `userId` = 'uid_v9'"
+      )
+      assertTrue(metaCursor.moveToFirst())
+      assertEquals("uid_v9__hub_kochi_central", metaCursor.getString(0))
+      assertEquals("uid_v9", metaCursor.getString(1))
+      assertEquals("hub_kochi_central", metaCursor.getString(2))
+      assertEquals(15, metaCursor.getInt(3))
+      metaCursor.close()
+
+      sqlite.close()
+    } finally {
+      dbFile.delete()
+    }
+  }
 }

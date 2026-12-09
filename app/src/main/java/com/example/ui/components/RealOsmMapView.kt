@@ -378,12 +378,20 @@ internal fun computeFitBoundsCamera(
   singlePointZoom: Float = 13.5f,
   applyOverlayVerticalShift: Boolean = true,
   worldScale: Float = 1f,
+  defaultCenterLat: Double? = null,
+  defaultCenterLng: Double? = null,
 ): MapCameraState {
   val validPoints = points.filter { (lat, lng) ->
     lat.isFinite() && lng.isFinite() && (lat != 0.0 || lng != 0.0)
   }
   if (validPoints.isEmpty()) {
-    return MapCameraState(DEFAULT_REGION_LAT, DEFAULT_REGION_LNG, DEFAULT_REGION_ZOOM)
+    val validDefLat = defaultCenterLat?.takeIf { it.isFinite() && it != 0.0 }
+    val validDefLng = defaultCenterLng?.takeIf { it.isFinite() && it != 0.0 }
+    return if (validDefLat != null && validDefLng != null) {
+      MapCameraState(validDefLat, validDefLng, 11.5f)
+    } else {
+      MapCameraState(DEFAULT_REGION_LAT, DEFAULT_REGION_LNG, DEFAULT_REGION_ZOOM)
+    }
   }
   if (validPoints.size == 1) {
     val (lat, lng) = validPoints.first()
@@ -608,6 +616,8 @@ fun RealOsmMapView(
   focusBottomObstructionDp: Float = 0f,
   editingTargetRouteId: String? = null,
   showAllRouteTracks: Boolean = false,
+  defaultCenterLat: Double? = null,
+  defaultCenterLng: Double? = null,
   onPinSelected: (String) -> Unit = {},
   onMapSurfaceTapped: () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -670,7 +680,15 @@ fun RealOsmMapView(
           }
           validNavPins.forEach { add(it.shop.latitude to it.shop.longitude) }
         }
-        computeFitBoundsCamera(navPoints, 1080f, 800f, singlePointZoom = 14.0f, worldScale = worldScale)
+        computeFitBoundsCamera(
+          points = navPoints,
+          widthPx = 1080f,
+          heightPx = 800f,
+          singlePointZoom = 14.0f,
+          worldScale = worldScale,
+          defaultCenterLat = defaultCenterLat,
+          defaultCenterLng = defaultCenterLng,
+        )
       } else {
         computeInitialCamera(
           pins = preparedPins,
@@ -680,6 +698,8 @@ fun RealOsmMapView(
           focusLatitude = focusLatitude,
           focusLongitude = focusLongitude,
           worldScale = worldScale,
+          defaultCenterLat = defaultCenterLat,
+          defaultCenterLng = defaultCenterLng,
         )
       }
     )
@@ -688,6 +708,7 @@ fun RealOsmMapView(
   var userHasPanned by remember { mutableStateOf(false) }
   var lastFramedRouteId by remember { mutableStateOf(selectedRouteId) }
   var lastFocusCoords by remember { mutableStateOf(focusLatitude to focusLongitude) }
+  var lastDefaultCenter by remember { mutableStateOf(defaultCenterLat to defaultCenterLng) }
   var lastPinCount by remember { mutableIntStateOf(validNavPins?.size ?: preparedPins.size) }
   var tileRevision by remember { mutableIntStateOf(0) }
   val hitboxes = remember { mutableListOf<RenderedPinHitbox>() }
@@ -715,13 +736,15 @@ fun RealOsmMapView(
     }
   }
 
-  // Auto-frame when viewport is measured, route changes, shops load asynchronously, or compact focus changes
+  // Auto-frame when viewport is measured, route changes, shops load asynchronously, compact focus changes, or hub center changes
   LaunchedEffect(
     canvasSize,
     selectedRouteId,
     compactPreviewMode,
     focusLatitude,
     focusLongitude,
+    defaultCenterLat,
+    defaultCenterLng,
     preparedPins.size,
     validNavPins?.size,
   ) {
@@ -729,13 +752,14 @@ fun RealOsmMapView(
     val currentPinCount = validNavPins?.size ?: preparedPins.size
     val focusChanged = compactPreviewMode && lastFocusCoords != (focusLatitude to focusLongitude)
     val routeChanged = lastFramedRouteId != selectedRouteId
+    val defaultCenterChanged = lastDefaultCenter != (defaultCenterLat to defaultCenterLng)
     val pinsJustLoaded = !userHasPanned && lastPinCount == 0 && currentPinCount > 0
 
-    if (routeChanged) {
+    if (routeChanged || defaultCenterChanged) {
       userHasPanned = false
     }
 
-    if (!hasFramedWithSize || routeChanged || focusChanged || pinsJustLoaded) {
+    if (!hasFramedWithSize || routeChanged || focusChanged || pinsJustLoaded || defaultCenterChanged) {
       val focusedShop = if (!hasFramedWithSize && focusShopTrigger > 0 && selectedShopId != null) {
         (validNavPins?.firstOrNull { it.shop.id == selectedShopId }?.shop
           ?: preparedPins.firstOrNull { it.shop.id == selectedShopId }?.shop)
@@ -776,6 +800,8 @@ fun RealOsmMapView(
             singlePointZoom = 14.0f,
             applyOverlayVerticalShift = false,
             worldScale = worldScale,
+            defaultCenterLat = defaultCenterLat,
+            defaultCenterLng = defaultCenterLng,
           )
         }
       } else {
@@ -789,11 +815,14 @@ fun RealOsmMapView(
           widthPx = canvasSize.width.toFloat(),
           heightPx = canvasSize.height.toFloat(),
           worldScale = worldScale,
+          defaultCenterLat = defaultCenterLat,
+          defaultCenterLng = defaultCenterLng,
         )
       }
       hasFramedWithSize = true
       lastFramedRouteId = selectedRouteId
       lastFocusCoords = focusLatitude to focusLongitude
+      lastDefaultCenter = defaultCenterLat to defaultCenterLng
       lastPinCount = currentPinCount
     } else {
       lastPinCount = currentPinCount
@@ -843,6 +872,8 @@ fun RealOsmMapView(
           singlePointZoom = 14.0f,
           applyOverlayVerticalShift = false,
           worldScale = worldScale,
+          defaultCenterLat = defaultCenterLat,
+          defaultCenterLng = defaultCenterLng,
         )
       } else {
         computeAutoFrameCamera(
@@ -855,6 +886,8 @@ fun RealOsmMapView(
           widthPx = canvasSize.width.toFloat(),
           heightPx = canvasSize.height.toFloat(),
           worldScale = worldScale,
+          defaultCenterLat = defaultCenterLat,
+          defaultCenterLng = defaultCenterLng,
         )
       }
     }
@@ -1478,6 +1511,8 @@ private fun computeInitialCamera(
   focusLatitude: Double?,
   focusLongitude: Double?,
   worldScale: Float,
+  defaultCenterLat: Double? = null,
+  defaultCenterLng: Double? = null,
 ): MapCameraState {
   if (compactPreviewMode) {
     val targetLat = focusLatitude?.takeIf { it != 0.0 } ?: userLatitude?.takeIf { it != 0.0 }
@@ -1488,9 +1523,18 @@ private fun computeInitialCamera(
   }
   val points = pins.map { it.shop.latitude to it.shop.longitude }
   return if (points.isNotEmpty()) {
-    computeFitBoundsCamera(points, 1080f, 1100f, worldScale = worldScale)
+    computeFitBoundsCamera(
+      points = points,
+      widthPx = 1080f,
+      heightPx = 1100f,
+      worldScale = worldScale,
+      defaultCenterLat = defaultCenterLat,
+      defaultCenterLng = defaultCenterLng,
+    )
   } else if (userLatitude != null && userLongitude != null && (userLatitude != 0.0 || userLongitude != 0.0)) {
     MapCameraState(userLatitude, userLongitude, 13.5f)
+  } else if (defaultCenterLat != null && defaultCenterLng != null && defaultCenterLat.isFinite() && defaultCenterLng.isFinite() && (defaultCenterLat != 0.0 || defaultCenterLng != 0.0)) {
+    MapCameraState(defaultCenterLat, defaultCenterLng, 11.5f)
   } else {
     MapCameraState(DEFAULT_REGION_LAT, DEFAULT_REGION_LNG, DEFAULT_REGION_ZOOM)
   }
@@ -1506,6 +1550,8 @@ private fun computeAutoFrameCamera(
   widthPx: Float,
   heightPx: Float,
   worldScale: Float,
+  defaultCenterLat: Double? = null,
+  defaultCenterLng: Double? = null,
 ): MapCameraState {
   if (compactPreviewMode) {
     val targetLat = focusLatitude?.takeIf { it != 0.0 } ?: userLatitude?.takeIf { it != 0.0 }
@@ -1525,6 +1571,8 @@ private fun computeAutoFrameCamera(
     singlePointZoom = 13.0f,
     applyOverlayVerticalShift = !compactPreviewMode,
     worldScale = worldScale,
+    defaultCenterLat = defaultCenterLat,
+    defaultCenterLng = defaultCenterLng,
   )
 }
 

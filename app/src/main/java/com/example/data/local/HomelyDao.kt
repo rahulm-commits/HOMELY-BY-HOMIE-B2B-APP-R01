@@ -102,11 +102,17 @@ interface HomelyDao {
   @Query("DELETE FROM pending_stock_updates WHERE stockId = :stockId")
   suspend fun deletePendingStockUpdate(stockId: String)
 
-  @Query("SELECT * FROM cached_meta WHERE userId = :userId LIMIT 1")
+  @Query("SELECT * FROM cached_meta WHERE userId = :userId ORDER BY (CASE WHEN hubId = 'hub_kochi_central' THEN 0 ELSE 1 END) LIMIT 1")
   fun observeCachedMeta(userId: String): Flow<CachedMetaEntity?>
 
-  @Query("SELECT * FROM cached_meta WHERE userId = :userId LIMIT 1")
+  @Query("SELECT * FROM cached_meta WHERE userId = :userId ORDER BY (CASE WHEN hubId = 'hub_kochi_central' THEN 0 ELSE 1 END) LIMIT 1")
   suspend fun getCachedMetaOnce(userId: String): CachedMetaEntity?
+
+  @Query("SELECT * FROM cached_meta WHERE cacheKey = :cacheKey LIMIT 1")
+  fun observeCachedMetaByKey(cacheKey: String): Flow<CachedMetaEntity?>
+
+  @Query("SELECT * FROM cached_meta WHERE cacheKey = :cacheKey LIMIT 1")
+  suspend fun getCachedMetaByKeyOnce(cacheKey: String): CachedMetaEntity?
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertCachedMeta(entity: CachedMetaEntity)

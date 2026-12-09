@@ -39,7 +39,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +72,7 @@ import com.example.data.model.ShopStatus
 import com.example.data.remote.NavigationRouteResult
 import com.example.ui.components.NavigationMapPin
 import com.example.ui.components.RealOsmMapView
+import com.example.ui.components.StandardFilterChip
 import com.example.ui.components.StopPinState
 import com.example.ui.components.formatDistanceShort
 import com.example.ui.components.formatInr
@@ -612,10 +612,10 @@ fun DeliveryPodDialog(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         paymentModes.forEach { mode ->
-          FilterChip(
+          StandardFilterChip(
+            label = mode.substringBefore(" "),
             selected = selectedMode == mode,
             onClick = { selectedMode = mode },
-            label = { Text(mode.substringBefore(" "), style = MaterialTheme.typography.labelSmall) },
           )
         }
       }
@@ -635,17 +635,10 @@ fun DeliveryPodDialog(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         quickSigners.forEach { preset ->
-          FilterChip(
+          StandardFilterChip(
+            label = preset,
             selected = receiverName == preset,
             onClick = { receiverName = preset },
-            label = {
-              Text(
-                text = preset,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            },
           )
         }
       }
@@ -708,6 +701,8 @@ fun FullscreenNavigationOverlay(
   onOpenStopExternalMapsClick: ((TransportStopItem?) -> Unit)? = null,
   onConfirmArrivedClick: () -> Unit = {},
   isRedirectingToNextStop: Boolean = false,
+  defaultHubLatitude: Double? = null,
+  defaultHubLongitude: Double? = null,
 ) {
   val orderedStops = planState.stops
   val focusedStop = selectedPinShopId
@@ -773,6 +768,8 @@ fun FullscreenNavigationOverlay(
       fitBoundsIncludesUser = !planState.isAllRoutesMode,
       focusShopTrigger = focusShopTrigger,
       showAllRouteTracks = planState.isAllRoutesMode,
+      defaultCenterLat = defaultHubLatitude,
+      defaultCenterLng = defaultHubLongitude,
       onPinSelected = onFocusPin,
       modifier = Modifier.fillMaxSize(),
     )

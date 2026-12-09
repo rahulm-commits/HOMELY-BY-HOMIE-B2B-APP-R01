@@ -82,8 +82,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.HubCatalog
+import com.example.data.model.HubProfile
 import com.example.data.model.InquiryStatus
 import com.example.data.model.OperationsMeta
 import com.example.data.model.OrderRecord
@@ -100,8 +105,12 @@ import com.example.data.model.StockItem
 import com.example.data.model.SupplierBill
 import com.example.data.model.UnifiedStockAlert
 import com.example.data.model.UnifiedStockSource
+import com.example.ui.components.HomelyHeaderIconButton
+import com.example.ui.components.HomelyHeaderSyncPill
 import com.example.ui.components.InlineQuickDeltaPill
 import com.example.ui.components.QuickStockAdjustDialog
+import com.example.ui.components.StandardCompactSearchBar
+import com.example.ui.components.StandardFilterChip
 import com.example.ui.components.formatInr
 import com.example.ui.components.isNetworkAvailable
 import com.example.ui.theme.semanticColors
@@ -155,6 +164,8 @@ fun HomeScreen(
   onUpdateProductStock: (productId: String, newQty: Int, productName: String) -> Unit = { _, _, _ -> },
   onNavigateToProducts: () -> Unit = {},
   onAddProductClick: () -> Unit = {},
+  activeHub: HubProfile = HubCatalog.DEFAULT_HUB,
+  onOpenHubSwitcher: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -238,7 +249,25 @@ fun HomeScreen(
     }.let { homeIsoDateFormatLocal.get()!!.format(it.time) }
   }
 
-  val opsMeta = meta ?: OperationsMeta()
+  val isDefaultHub = remember(activeHub.id) {
+    HubCatalog.belongsToHub(activeHub.id, HubCatalog.DEFAULT_HUB_ID)
+  }
+  val opsMeta = meta ?: if (isDefaultHub) {
+    OperationsMeta()
+  } else {
+    OperationsMeta(
+      hubId = activeHub.id,
+      shopRegTarget = 10,
+      vehiclesToDispatch = 0,
+      vehiclesOnRoad = 0,
+      returnsCollected = 0,
+      toCollectAmount = 0.0,
+      toCollectShops = 0,
+      toSuppliersAmount = 0.0,
+      toSuppliersCount = 0,
+      seeded = false,
+    )
+  }
   val liveToCollectStats = remember(shops, orders, payments) {
     if (shops.isEmpty() && payments.isEmpty()) {
       null
@@ -293,11 +322,28 @@ fun HomeScreen(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Column(modifier = Modifier.weight(1f)) {
+              Column(
+                modifier = Modifier
+                  .weight(1f)
+                  .padding(end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+              ) {
                 Text(
-                  text = "Homely by Homie Ops",
-                  style = MaterialTheme.typography.headlineSmall,
+                  text = "HOMELY BY HOMIE",
+                  style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    letterSpacing = 0.8.sp,
+                  ),
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = "Operations Overview",
+                  style = MaterialTheme.typography.titleLarge,
+                  fontWeight = FontWeight.Bold,
                   color = MaterialTheme.colorScheme.onSurface,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                   text = if (userDisplayName.isNotBlank()) "Executive: $userDisplayName" else "Field Distribution",
@@ -310,55 +356,106 @@ fun HomeScreen(
 
               Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
               ) {
-                Surface(
-                  color = if (isOnline && pendingSyncCount == 0) MaterialTheme.semanticColors.successContainer else MaterialTheme.semanticColors.warningContainer,
-                  shape = RoundedCornerShape(20.dp),
-                  modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable(onClick = onOpenSyncServers)
-                    .testTag("open_sync_servers_pill"),
-                ) {
-                  Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                  ) {
-                    Icon(
-                      imageVector = if (isOnline) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                      contentDescription = "Open Phone Queue and Server Settings",
-                      tint = if (isOnline && pendingSyncCount == 0) MaterialTheme.semanticColors.success else MaterialTheme.semanticColors.warning,
-                      modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                      text = when {
-                        pendingSyncCount > 0 -> "$pendingSyncCount Pending Sync"
-                        isLocalTestMode && laptopServerEnabled -> "Laptop Sync On"
-                        isLocalTestMode -> "Servers & Queue"
-                        isOnline && laptopServerEnabled -> "Cloud + Laptop"
-                        isOnline -> "Online • Sync"
-                        else -> "Offline Queue"
-                      },
-                      style = MaterialTheme.typography.labelMedium,
-                      color = if (isOnline && pendingSyncCount == 0) MaterialTheme.semanticColors.success else MaterialTheme.semanticColors.warning,
-                    )
-                  }
-                }
-                IconButton(
+                HomelyHeaderSyncPill(
+                  label = when {
+                    pendingSyncCount > 0 -> "$pendingSyncCount Pending Sync"
+                    isLocalTestMode && laptopServerEnabled -> "Laptop Sync On"
+                    isLocalTestMode -> "Servers & Queue"
+                    isOnline && laptopServerEnabled -> "Cloud + Laptop"
+                    isOnline -> "Online • Sync"
+                    else -> "Offline Queue"
+                  },
+                  onClick = onOpenSyncServers,
+                  icon = if (isOnline) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                  contentDescription = "Open Phone Queue and Server Settings",
+                  isAlertState = !isOnline || pendingSyncCount > 0,
+                  isHealthyState = isOnline && pendingSyncCount == 0,
+                  modifier = Modifier.testTag("open_sync_servers_pill"),
+                )
+                HomelyHeaderIconButton(
+                  icon = Icons.AutoMirrored.Rounded.Logout,
+                  contentDescription = "Sign out",
                   onClick = onSignOut,
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.testTag("sign_out_button"),
-                ) {
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Logout,
-                    contentDescription = "Sign out",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
+                )
               }
             }
 
             HomeLiveClockStrip()
+
+            Surface(
+              color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
+              modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onOpenHubSwitcher)
+                .testTag("home_active_hub_pill"),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 10.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(7.dp),
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Hub,
+                    contentDescription = "Switch distribution hub",
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Text(
+                    text = activeHub.name,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                  )
+                  val cityState = listOf(activeHub.city, activeHub.state)
+                    .filter { it.isNotBlank() }
+                    .joinToString(", ")
+                  if (cityState.isNotBlank()) {
+                    Text(
+                      text = "• $cityState",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  Text(
+                    text = activeHub.code.ifBlank { "HUB" },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.secondary,
+                  )
+                  Icon(
+                    imageVector = Icons.Rounded.ArrowDropDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                }
+              }
+            }
 
             if (isLocalTestMode) {
               Surface(
@@ -486,7 +583,7 @@ fun HomeScreen(
           pageSpacing = 12.dp,
         ) { pageIndex ->
           val period = periods[pageIndex]
-          val metrics = remember(period, orders, opsMeta, todayStr, yesterdayStr, liveToCollectStats, liveToSuppliersStats) {
+          val metrics = remember(period, orders, opsMeta, todayStr, yesterdayStr, liveToCollectStats, liveToSuppliersStats, isDefaultHub) {
             computePeriodMetrics(
               period = period,
               orders = orders,
@@ -495,6 +592,7 @@ fun HomeScreen(
               yesterdayStr = yesterdayStr,
               liveToCollect = liveToCollectStats,
               liveToSuppliers = liveToSuppliersStats,
+              isDefaultHub = isDefaultHub,
             )
           }
           DashboardQuadGrid(
@@ -751,24 +849,18 @@ fun HomeScreen(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          FilterChip(
+          StandardFilterChip(
+            label = "All (${unifiedStockAlerts.size})",
             selected = !showOnlyLowStockAlerts,
             onClick = { showOnlyLowStockAlerts = false },
-            label = { Text("All (${unifiedStockAlerts.size})") },
-            colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-              selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ),
             modifier = Modifier.testTag("home_stock_filter_all"),
           )
-          FilterChip(
+          StandardFilterChip(
+            label = "Low Alerts ($lowStockAlertsCount)",
             selected = showOnlyLowStockAlerts,
             onClick = { showOnlyLowStockAlerts = true },
-            label = { Text("Low Alerts ($lowStockAlertsCount)") },
-            colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = MaterialTheme.semanticColors.dangerContainer,
-              selectedLabelColor = MaterialTheme.semanticColors.danger,
-            ),
+            selectedContainerColor = MaterialTheme.semanticColors.dangerContainer,
+            selectedLabelColor = MaterialTheme.semanticColors.danger,
             modifier = Modifier.testTag("home_stock_filter_low"),
           )
           Spacer(modifier = Modifier.weight(1f))
@@ -781,31 +873,12 @@ fun HomeScreen(
         }
 
         if (unifiedStockAlerts.size > 4) {
-          OutlinedTextField(
-            value = stockSearchQuery,
-            onValueChange = { stockSearchQuery = it },
-            placeholder = { Text("Quick search product, SKU, or category...") },
-            leadingIcon = {
-              Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-              )
-            },
-            trailingIcon = if (stockSearchQuery.isNotBlank()) {
-              {
-                TextButton(onClick = { stockSearchQuery = "" }) {
-                  Text("Clear")
-                }
-              }
-            } else {
-              null
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("home_stock_search_input"),
+          StandardCompactSearchBar(
+            query = stockSearchQuery,
+            onQueryChange = { stockSearchQuery = it },
+            placeholder = "Quick search product, SKU, or category...",
+            fieldTestTag = "home_stock_search_input",
+            containerColor = MaterialTheme.colorScheme.surface,
           )
         }
       }
@@ -1463,6 +1536,7 @@ private fun computePeriodMetrics(
   yesterdayStr: String,
   liveToCollect: Pair<Double, Int>? = null,
   liveToSuppliers: Pair<Double, Int>? = null,
+  isDefaultHub: Boolean = true,
 ): PeriodDashboardMetrics {
   val baseCollectAmt = liveToCollect?.first ?: meta.toCollectAmount
   val baseCollectCount = liveToCollect?.second ?: meta.toCollectShops
@@ -1485,42 +1559,44 @@ private fun computePeriodMetrics(
     }
     ReportPeriod.YESTERDAY -> {
       val yOrders = orders.filter { it.orderDate == yesterdayStr }
+      val ySalesRaw = yOrders.filter { it.status != OrderStatus.REJECTED }.sumOf { it.totalAmount }
+      val yDeliveredRaw = yOrders.count { it.status == OrderStatus.DELIVERED }
       PeriodDashboardMetrics(
-        totalSales = yOrders.filter { it.status != OrderStatus.REJECTED }.sumOf { it.totalAmount }.coerceAtLeast(12400.0),
-        totalOrders = yOrders.size.coerceAtLeast(1),
+        totalSales = if (isDefaultHub) ySalesRaw.coerceAtLeast(12400.0) else ySalesRaw,
+        totalOrders = if (isDefaultHub) yOrders.size.coerceAtLeast(1) else yOrders.size,
         pendingOrders = yOrders.count { it.status == OrderStatus.PENDING },
-        deliveredOrders = yOrders.count { it.status == OrderStatus.DELIVERED }.coerceAtLeast(1),
+        deliveredOrders = if (isDefaultHub) yDeliveredRaw.coerceAtLeast(1) else yDeliveredRaw,
         rejectedOrders = yOrders.count { it.status == OrderStatus.REJECTED },
-        toCollectAmount = (baseCollectAmt * 0.85),
-        toCollectShops = (baseCollectCount - 1).coerceAtLeast(if (baseCollectCount > 0) 1 else 0),
+        toCollectAmount = if (isDefaultHub) (baseCollectAmt * 0.85) else baseCollectAmt,
+        toCollectShops = if (isDefaultHub) (baseCollectCount - 1).coerceAtLeast(if (baseCollectCount > 0) 1 else 0) else baseCollectCount,
         toSuppliersAmount = baseSupplierAmt,
         toSuppliersCount = baseSupplierCount,
       )
     }
     ReportPeriod.WEEK -> {
       PeriodDashboardMetrics(
-        totalSales = orders.filter { it.status != OrderStatus.REJECTED }.sumOf { it.totalAmount } + 54200.0,
-        totalOrders = orders.size + 14,
+        totalSales = orders.filter { it.status != OrderStatus.REJECTED }.sumOf { it.totalAmount } + if (isDefaultHub) 54200.0 else 0.0,
+        totalOrders = orders.size + if (isDefaultHub) 14 else 0,
         pendingOrders = orders.count { it.status == OrderStatus.PENDING || it.status == OrderStatus.CONFIRMED },
-        deliveredOrders = orders.count { it.status == OrderStatus.DELIVERED } + 13,
+        deliveredOrders = orders.count { it.status == OrderStatus.DELIVERED } + if (isDefaultHub) 13 else 0,
         rejectedOrders = orders.count { it.status == OrderStatus.REJECTED },
         toCollectAmount = baseCollectAmt,
         toCollectShops = baseCollectCount,
-        toSuppliersAmount = baseSupplierAmt + 12000.0,
+        toSuppliersAmount = baseSupplierAmt + if (isDefaultHub) 12000.0 else 0.0,
         toSuppliersCount = baseSupplierCount,
       )
     }
     ReportPeriod.MONTH -> {
       PeriodDashboardMetrics(
-        totalSales = orders.filter { it.status != OrderStatus.REJECTED }.sumOf { it.totalAmount } + 248600.0,
-        totalOrders = orders.size + 62,
+        totalSales = orders.filter { it.status != OrderStatus.REJECTED }.sumOf { it.totalAmount } + if (isDefaultHub) 248600.0 else 0.0,
+        totalOrders = orders.size + if (isDefaultHub) 62 else 0,
         pendingOrders = orders.count { it.status == OrderStatus.PENDING || it.status == OrderStatus.CONFIRMED },
-        deliveredOrders = orders.count { it.status == OrderStatus.DELIVERED } + 58,
-        rejectedOrders = orders.count { it.status == OrderStatus.REJECTED } + 3,
-        toCollectAmount = baseCollectAmt + 19500.0,
-        toCollectShops = baseCollectCount + 4,
-        toSuppliersAmount = baseSupplierAmt + 42000.0,
-        toSuppliersCount = baseSupplierCount + 2,
+        deliveredOrders = orders.count { it.status == OrderStatus.DELIVERED } + if (isDefaultHub) 58 else 0,
+        rejectedOrders = orders.count { it.status == OrderStatus.REJECTED } + if (isDefaultHub) 3 else 0,
+        toCollectAmount = baseCollectAmt + if (isDefaultHub) 19500.0 else 0.0,
+        toCollectShops = baseCollectCount + if (isDefaultHub) 4 else 0,
+        toSuppliersAmount = baseSupplierAmt + if (isDefaultHub) 42000.0 else 0.0,
+        toSuppliersCount = baseSupplierCount + if (isDefaultHub) 2 else 0,
       )
     }
   }

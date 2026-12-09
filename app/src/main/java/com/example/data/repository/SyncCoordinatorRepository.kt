@@ -23,6 +23,8 @@ import com.example.data.local.ServerSettings
 import com.example.data.local.HomelyDao
 import com.example.data.model.CatalogProduct
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
+import com.example.data.model.HubProfile
 import com.example.data.model.InquiryStatus
 import com.example.data.model.OperationsMeta
 import com.example.data.model.OrderRecord
@@ -52,10 +54,12 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
@@ -102,6 +106,34 @@ interface RemoteCloudAdapter {
     orderDate: String,
     note: String,
   ): Result<String>
+  suspend fun placeRawOrderWithHub(
+    orderDocId: String,
+    orderCode: String,
+    shopId: String,
+    shopCode: String,
+    shopName: String,
+    routeId: String,
+    status: String,
+    totalAmount: Double,
+    itemCount: Int,
+    itemsSummary: String,
+    orderDate: String,
+    note: String,
+    hubId: String = HubCatalog.DEFAULT_HUB_ID,
+  ): Result<String> = placeRawOrder(
+    orderDocId = orderDocId,
+    orderCode = orderCode,
+    shopId = shopId,
+    shopCode = shopCode,
+    shopName = shopName,
+    routeId = routeId,
+    status = status,
+    totalAmount = totalAmount,
+    itemCount = itemCount,
+    itemsSummary = itemsSummary,
+    orderDate = orderDate,
+    note = note,
+  )
   suspend fun updateOrderStatus(orderId: String, newStatus: String, note: String?): Result<Unit>
   suspend fun updateOrderDetails(
     orderId: String,
@@ -167,6 +199,36 @@ private class FirestoreCloudAdapter(
     itemsSummary: String,
     orderDate: String,
     note: String,
+  ): Result<String> = placeRawOrderWithHub(
+    orderDocId = orderDocId,
+    orderCode = orderCode,
+    shopId = shopId,
+    shopCode = shopCode,
+    shopName = shopName,
+    routeId = routeId,
+    status = status,
+    totalAmount = totalAmount,
+    itemCount = itemCount,
+    itemsSummary = itemsSummary,
+    orderDate = orderDate,
+    note = note,
+    hubId = HubCatalog.DEFAULT_HUB_ID,
+  )
+
+  override suspend fun placeRawOrderWithHub(
+    orderDocId: String,
+    orderCode: String,
+    shopId: String,
+    shopCode: String,
+    shopName: String,
+    routeId: String,
+    status: String,
+    totalAmount: Double,
+    itemCount: Int,
+    itemsSummary: String,
+    orderDate: String,
+    note: String,
+    hubId: String,
   ): Result<String> = repo.placeRawOrder(
     orderDocId = orderDocId,
     orderCode = orderCode,
@@ -181,6 +243,7 @@ private class FirestoreCloudAdapter(
     orderDate = orderDate,
     note = note,
     awaitServerAck = true,
+    hubId = hubId,
   )
 
   override suspend fun updateOrderStatus(
@@ -287,6 +350,29 @@ class SyncCoordinatorRepository(
   private val syncMutex = Mutex()
 
   fun observeServerSettings(): Flow<ServerSettings> = configStore.settingsFlow
+
+  fun observeHubs(): Flow<List<HubProfile>> = configStore.hubsFlow
+
+  fun observeActiveHub(): Flow<HubProfile> = configStore.activeHubFlow
+
+  fun observeActiveHubId(): Flow<String> = configStore.activeHubIdFlow
+
+  suspend fun selectHub(hubId: String) {
+    configStore.setActiveHub(hubId)
+  }
+
+  suspend fun saveHub(hub: HubProfile): HubProfile = configStore.upsertHub(hub)
+
+  suspend fun deleteHub(hubId: String): Boolean = configStore.deleteHub(hubId)
+
+  private fun resolveCreateHubId(incomingHubId: String, activeHubId: String): String {
+    val normalizedIncoming = HubCatalog.normalizeHubId(incomingHubId)
+    return if (incomingHubId.isNotBlank() && normalizedIncoming != HubCatalog.DEFAULT_HUB_ID) {
+      normalizedIncoming
+    } else {
+      HubCatalog.normalizeHubId(activeHubId)
+    }
+  }
 
   fun observePackedOrderOverrides(): Flow<Map<String, Boolean>> = configStore.packedOrderOverridesFlow
 
@@ -436,7 +522,8 @@ class SyncCoordinatorRepository(
       dao.observeCachedShops(),
       dao.observePendingShops(),
       configStore.settingsFlow,
-    ) { remoteShops, cachedEntities, pendingEntities, settings ->
+      configStore.activeHubIdFlow,
+    ) { remoteShops, cachedEntities, pendingEntities, settings, activeHubId ->
       val requireGlobal = settings.globalSyncEnabled
       val requireLaptop = settings.laptopServerEnabled && settings.laptopServerUrl.isNotBlank()
 
@@ -479,7 +566,9 @@ class SyncCoordinatorRepository(
           }
         }
 
-      byId.values.sortedByDescending { it.updatedAt?.seconds ?: 0L }
+      byId.values
+        .filter { HubCatalog.belongsToHub(it.hubId, activeHubId) }
+        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
     }
   }
 
@@ -515,7 +604,8 @@ class SyncCoordinatorRepository(
       dao.observeCachedOrders(),
       dao.observePendingOrders(),
       configStore.settingsFlow,
-    ) { remoteOrders, cachedOrders, pendingOrders, settings ->
+      configStore.activeHubIdFlow,
+    ) { remoteOrders, cachedOrders, pendingOrders, settings, activeHubId ->
       val requireGlobal = settings.globalSyncEnabled
       val requireLaptop = settings.laptopServerEnabled && settings.laptopServerUrl.isNotBlank()
 
@@ -565,7 +655,9 @@ class SyncCoordinatorRepository(
           }
         }
 
-      byId.values.sortedByDescending { it.createdAt?.seconds ?: 0L }
+      byId.values
+        .filter { HubCatalog.belongsToHub(it.hubId, activeHubId) }
+        .sortedByDescending { it.createdAt?.seconds ?: 0L }
     }
   }
 
@@ -588,27 +680,32 @@ class SyncCoordinatorRepository(
       primaryFlow,
       dao.observeCachedStocks(userId),
       dao.observePendingStockUpdates(),
-    ) { remoteStocks, cachedEntities, pendingUpdates ->
+      configStore.activeHubIdFlow,
+    ) { remoteStocks, cachedEntities, pendingUpdates, activeHubId ->
       val pendingById = pendingUpdates
-        .filter { belongsToActiveUser(it.userId, userId) }
+        .filter { belongsToActiveUser(it.userId, userId) && HubCatalog.belongsToHub(it.hubId, activeHubId) }
         .associateBy { canonicalCloudId(it.stockId) }
 
       val byId = LinkedHashMap<String, StockItem>()
-      cachedEntities.forEach { entity ->
-        val rawItem = entity.toDomainStock()
-        val mappedId = canonicalCloudId(rawItem.id)
-        val item = if (mappedId != rawItem.id) rawItem.copy(id = mappedId) else rawItem
-        byId[item.id.ifBlank { item.productCode }] = item
-      }
-      remoteStocks.forEach { rawStock ->
-        val mappedId = canonicalCloudId(rawStock.id)
-        val stock = if (mappedId != rawStock.id) rawStock.copy(id = mappedId) else rawStock
-        val key = stock.id.ifBlank { stock.productCode }
-        val existing = byId[key]
-        if (existing == null || stock.updatedAtMillis() >= existing.updatedAtMillis()) {
-          byId[key] = stock
+      cachedEntities
+        .filter { HubCatalog.belongsToHub(it.hubId, activeHubId) }
+        .forEach { entity ->
+          val rawItem = entity.toDomainStock()
+          val mappedId = canonicalCloudId(rawItem.id)
+          val item = if (mappedId != rawItem.id) rawItem.copy(id = mappedId) else rawItem
+          byId[item.id.ifBlank { item.productCode }] = item
         }
-      }
+      remoteStocks
+        .filter { HubCatalog.belongsToHub(it.hubId, activeHubId) }
+        .forEach { rawStock ->
+          val mappedId = canonicalCloudId(rawStock.id)
+          val stock = if (mappedId != rawStock.id) rawStock.copy(id = mappedId) else rawStock
+          val key = stock.id.ifBlank { stock.productCode }
+          val existing = byId[key]
+          if (existing == null || stock.updatedAtMillis() >= existing.updatedAtMillis()) {
+            byId[key] = stock
+          }
+        }
       pendingById.forEach { (stockId, pending) ->
         val existing = byId[stockId]
         if (existing != null && (!pending.globalSynced || pending.updatedAtMillis >= existing.updatedAtMillis())) {
@@ -648,7 +745,8 @@ class SyncCoordinatorRepository(
       dao.observeCachedProducts(),
       dao.observePendingProducts(),
       configStore.settingsFlow,
-    ) { remoteProducts, cachedEntities, pendingEntities, settings ->
+      configStore.activeHubIdFlow,
+    ) { remoteProducts, cachedEntities, pendingEntities, settings, activeHubId ->
       val requireGlobal = settings.globalSyncEnabled
       val byId = LinkedHashMap<String, Product>()
 
@@ -679,7 +777,9 @@ class SyncCoordinatorRepository(
           }
         }
 
-      byId.values.sortedByDescending { it.updatedAt?.seconds ?: 0L }
+      byId.values
+        .filter { HubCatalog.belongsToHub(it.hubId, activeHubId) }
+        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
     }
   }
 
@@ -706,7 +806,8 @@ class SyncCoordinatorRepository(
       dao.observeCachedPayments(),
       dao.observePendingPayments(),
       configStore.settingsFlow,
-    ) { remotePayments, cachedEntities, pendingEntities, settings ->
+      configStore.activeHubIdFlow,
+    ) { remotePayments, cachedEntities, pendingEntities, settings, activeHubId ->
       val requireGlobal = settings.globalSyncEnabled
       val byId = LinkedHashMap<String, PaymentTransaction>()
 
@@ -737,10 +838,12 @@ class SyncCoordinatorRepository(
           }
         }
 
-      byId.values.sortedWith(
-        compareByDescending<PaymentTransaction> { it.paymentDate }
-          .thenByDescending { it.createdAt?.seconds ?: 0L }
-      )
+      byId.values
+        .filter { HubCatalog.belongsToHub(it.hubId, activeHubId) }
+        .sortedWith(
+          compareByDescending<PaymentTransaction> { it.paymentDate }
+            .thenByDescending { it.createdAt?.seconds ?: 0L }
+        )
     }
   }
 
@@ -767,7 +870,8 @@ class SyncCoordinatorRepository(
       dao.observeCachedSupplierBills(),
       dao.observePendingSupplierBills(),
       configStore.settingsFlow,
-    ) { remoteBills, cachedEntities, pendingEntities, settings ->
+      configStore.activeHubIdFlow,
+    ) { remoteBills, cachedEntities, pendingEntities, settings, activeHubId ->
       val requireGlobal = settings.globalSyncEnabled
       val byId = LinkedHashMap<String, SupplierBill>()
 
@@ -798,7 +902,9 @@ class SyncCoordinatorRepository(
           }
         }
 
-      byId.values.sortedByDescending { it.updatedAt?.seconds ?: 0L }
+      byId.values
+        .filter { HubCatalog.belongsToHub(it.hubId, activeHubId) }
+        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
     }
   }
 
@@ -825,7 +931,8 @@ class SyncCoordinatorRepository(
       dao.observeCachedSuppliers(),
       dao.observePendingSuppliers(),
       configStore.settingsFlow,
-    ) { remoteSuppliers, cachedEntities, pendingEntities, settings ->
+      configStore.activeHubIdFlow,
+    ) { remoteSuppliers, cachedEntities, pendingEntities, settings, activeHubId ->
       val requireGlobal = settings.globalSyncEnabled
       val byId = LinkedHashMap<String, Supplier>()
 
@@ -856,30 +963,40 @@ class SyncCoordinatorRepository(
           }
         }
 
-      byId.values.sortedByDescending { it.updatedAt?.seconds ?: 0L }
+      byId.values
+        .filter { HubCatalog.belongsToHub(it.hubId, activeHubId) }
+        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
     }
   }
 
+  @OptIn(ExperimentalCoroutinesApi::class)
   override fun observeMeta(userId: String): Flow<OperationsMeta?> {
-    val primaryFlow = primary.observeMeta(userId)
-      .onEach { remoteMeta ->
-        if (remoteMeta != null && !isLocalTestMode) {
-          dao.upsertCachedMeta(
-            CachedMetaEntity.fromDomainMeta(remoteMeta, fallbackUserId = userId)
-          )
+    return configStore.activeHubIdFlow.flatMapLatest { rawActiveHubId ->
+      val activeHubId = HubCatalog.normalizeHubId(rawActiveHubId)
+      val primaryFlow = primary.observeMetaForHub(userId, activeHubId)
+        .onEach { remoteMeta ->
+          if (remoteMeta != null && !isLocalTestMode) {
+            dao.upsertCachedMeta(
+              CachedMetaEntity.fromDomainMeta(
+                remoteMeta.copy(hubId = activeHubId),
+                fallbackUserId = userId,
+                fallbackHubId = activeHubId,
+              )
+            )
+          }
         }
-      }
-      .catch { error ->
-        if (isPureCancellation(error)) throw error
-        emit(null)
-      }
-      .onStart { emit(null) }
+        .catch { error ->
+          if (isPureCancellation(error)) throw error
+          emit(null)
+        }
+        .onStart { emit(null) }
 
-    return combine(
-      primaryFlow,
-      dao.observeCachedMeta(userId),
-    ) { remoteMeta, cachedMeta ->
-      remoteMeta ?: cachedMeta?.toDomainMeta()
+      combine(
+        primaryFlow,
+        dao.observeCachedMetaByKey(CachedMetaEntity.keyFor(userId, activeHubId)),
+      ) { remoteMeta, cachedMeta ->
+        remoteMeta ?: cachedMeta?.toDomainMeta()
+      }
     }
   }
 
@@ -930,7 +1047,8 @@ class SyncCoordinatorRepository(
       dao.observeRoutes(),
       dao.observePendingRoutes(),
       configStore.settingsFlow,
-    ) { remoteRoutes, roomRoutes, pendingRoutes, settings ->
+      configStore.activeHubIdFlow,
+    ) { remoteRoutes, roomRoutes, pendingRoutes, settings, activeHubId ->
       val requireGlobal = settings.globalSyncEnabled
       val requireLaptop = settings.laptopServerEnabled && settings.laptopServerUrl.isNotBlank()
 
@@ -943,10 +1061,12 @@ class SyncCoordinatorRepository(
         remoteRoutes.forEach { route ->
           byId[route.id] = route
         }
-      } else if (byId.isEmpty()) {
-        remoteRoutes.forEach { route ->
-          byId[route.id] = route
-        }
+      } else if (byId.none { HubCatalog.belongsToHub(it.value.hubId, activeHubId) }) {
+        remoteRoutes
+          .filter { HubCatalog.belongsToHub(it.hubId, activeHubId) }
+          .forEach { route ->
+            byId[route.id] = route
+          }
       }
 
       pendingRoutes
@@ -958,10 +1078,11 @@ class SyncCoordinatorRepository(
           }
         }
 
-      if (byId.isEmpty()) {
+      val hubRoutes = byId.values.filter { HubCatalog.belongsToHub(it.hubId, activeHubId) }
+      if (hubRoutes.isEmpty() && HubCatalog.normalizeHubId(activeHubId) == HubCatalog.DEFAULT_HUB_ID) {
         RoutesCatalog.starterRoutes
       } else {
-        byId.values.sortedWith(compareBy<DeliveryRoute> { it.colorIndex }.thenBy { it.id })
+        hubRoutes.sortedWith(compareBy<DeliveryRoute> { it.colorIndex }.thenBy { it.id })
       }
     }
   }
@@ -971,14 +1092,19 @@ class SyncCoordinatorRepository(
     if (!isLocalTestMode && !isOnlineProvider()) {
       return Result.success(Unit)
     }
+    if (configStore.getCurrentActiveHubId() != HubCatalog.DEFAULT_HUB_ID) {
+      return Result.success(Unit)
+    }
     return cloudAdapter?.seedStarterDataIfNeeded() ?: primary.seedStarterDataIfNeeded()
   }
 
   override suspend fun seedRoutesIfNeeded(): Result<Unit> {
-    if (dao.getRoutesOnce().isEmpty()) {
+    val activeHubId = configStore.getCurrentActiveHubId()
+    val hasDefaultRoutes = dao.getRoutesOnce().any { HubCatalog.belongsToHub(it.hubId, HubCatalog.DEFAULT_HUB_ID) }
+    if (activeHubId == HubCatalog.DEFAULT_HUB_ID && !hasDefaultRoutes) {
       dao.upsertRoutes(RoutesCatalog.starterRoutes.map { DeliveryRouteEntity.fromDomainRoute(it) })
     }
-    if (!isLocalTestMode && isOnlineProvider()) {
+    if (activeHubId == HubCatalog.DEFAULT_HUB_ID && !isLocalTestMode && isOnlineProvider()) {
       runCatching { primary.seedRoutesIfNeeded() }
     }
     return Result.success(Unit)
@@ -986,13 +1112,21 @@ class SyncCoordinatorRepository(
 
   override suspend fun saveRoute(route: DeliveryRoute): Result<Unit> {
     val now = System.currentTimeMillis()
-    if (dao.getRoutesOnce().isEmpty()) {
+    val activeHubId = configStore.getCurrentActiveHubId()
+    if (activeHubId == HubCatalog.DEFAULT_HUB_ID &&
+      dao.getRoutesOnce().none { HubCatalog.belongsToHub(it.hubId, HubCatalog.DEFAULT_HUB_ID) }
+    ) {
       dao.upsertRoutes(RoutesCatalog.starterRoutes.map { DeliveryRouteEntity.fromDomainRoute(it) })
     }
-    val cleanRoute = normalizeRouteForFirestore(route)
-    val existingPending = dao.getPendingRoutesOnce().firstOrNull { it.routeId == cleanRoute.id }
+    val existingPending = dao.getPendingRoutesOnce().firstOrNull { it.routeId == route.id }
     val isUpdate = existingPending?.isUpdate
-      ?: dao.getRoutesOnce().any { it.id == cleanRoute.id }
+      ?: dao.getRoutesOnce().any { it.id == route.id }
+    val resolvedHubId = if (isUpdate) {
+      HubCatalog.normalizeHubId(route.hubId)
+    } else {
+      resolveCreateHubId(route.hubId, activeHubId)
+    }
+    val cleanRoute = normalizeRouteForFirestore(route.copy(hubId = resolvedHubId))
 
     dao.upsertRoute(DeliveryRouteEntity.fromDomainRoute(cleanRoute).copy(updatedAtMillis = now))
     val initialPending = PendingRouteEntity.fromDomainRoute(
@@ -1075,10 +1209,17 @@ class SyncCoordinatorRepository(
       "shop_${UUID.randomUUID().toString().replace("-", "").take(16)}"
     }
     val today = todayString()
+    val activeHubId = configStore.getCurrentActiveHubId()
+    val resolvedHubId = if (isUpdate) {
+      HubCatalog.normalizeHubId(shop.hubId)
+    } else {
+      resolveCreateHubId(shop.hubId, activeHubId)
+    }
     val normalizedShop = normalizeForFirestore(
       shop.copy(
         id = targetId,
         userId = currentUserId,
+        hubId = resolvedHubId,
         enquiryDate = shop.enquiryDate.ifBlank { today },
         callDate = shop.callDate.ifBlank { today },
         lastCallDate = shop.lastCallDate.ifBlank { today },
@@ -1333,11 +1474,13 @@ class SyncCoordinatorRepository(
     val totalAmount = validItems.sumOf { (prod, qty) -> prod.defaultPrice * qty }
     val itemCount = validItems.sumOf { it.second }
     val itemsSummary = validItems.joinToString(", ") { (prod, qty) -> "${prod.code} x$qty" }.take(780)
+    val orderHubId = resolveCreateHubId(shop.hubId, configStore.getCurrentActiveHubId())
 
     val entity = PendingOrderEntity(
       localId = orderId,
       orderCode = orderCode,
       userId = currentUserId,
+      hubId = orderHubId,
       shopId = shop.id,
       shopCode = shop.shopCode,
       shopName = shop.name,
@@ -1405,7 +1548,7 @@ class SyncCoordinatorRepository(
 
     // Automatically deduct ordered quantities from inventory & product catalog
     val deductDeltas = OrderStockDeltaHelper.fromCartItems(validItems).mapValues { -it.value }
-    applyOrderStockDelta(deductDeltas)
+    applyOrderStockDelta(deductDeltas, orderHubId)
 
     return Result.success(orderId)
   }
@@ -1489,7 +1632,7 @@ class SyncCoordinatorRepository(
           val err = res.exceptionOrNull()
           val isNotFound = err is FirebaseFirestoreException && err.code == FirebaseFirestoreException.Code.NOT_FOUND
           if (isNotFound && updatedOrder != null) {
-            val createRes = cloud.placeRawOrder(
+            val createRes = cloud.placeRawOrderWithHub(
               orderDocId = updatedOrder.id.ifBlank { resolvedOrderId },
               orderCode = updatedOrder.orderCode.ifBlank { "ORD-${now % 9000 + 1000}" },
               shopId = updatedOrder.shopId.ifBlank { "shop_unknown" },
@@ -1502,6 +1645,7 @@ class SyncCoordinatorRepository(
               itemsSummary = updatedOrder.itemsSummary.ifBlank { "Order items" },
               orderDate = updatedOrder.orderDate.ifBlank { todayString() },
               note = updatedOrder.note,
+              hubId = HubCatalog.normalizeHubId(updatedOrder.hubId),
             )
             if (createRes.isSuccess) {
               globalOk = true
@@ -1552,6 +1696,7 @@ class SyncCoordinatorRepository(
           localId = updatedOrder.id.ifBlank { resolvedOrderId },
           orderCode = updatedOrder.orderCode,
           userId = currentUserId,
+          hubId = HubCatalog.normalizeHubId(updatedOrder.hubId),
           shopId = updatedOrder.shopId,
           shopCode = updatedOrder.shopCode,
           shopName = updatedOrder.shopName,
@@ -1572,10 +1717,14 @@ class SyncCoordinatorRepository(
     }
 
     if (shouldRestoreStock && baseOrder != null) {
-      applyOrderStockDelta(OrderStockDeltaHelper.parseQuantitiesByCode(baseOrder.itemsSummary))
+      applyOrderStockDelta(
+        OrderStockDeltaHelper.parseQuantitiesByCode(baseOrder.itemsSummary),
+        HubCatalog.normalizeHubId(baseOrder.hubId),
+      )
     } else if (shouldDeductAgain && baseOrder != null) {
       applyOrderStockDelta(
-        OrderStockDeltaHelper.parseQuantitiesByCode(baseOrder.itemsSummary).mapValues { -it.value }
+        OrderStockDeltaHelper.parseQuantitiesByCode(baseOrder.itemsSummary).mapValues { -it.value },
+        HubCatalog.normalizeHubId(baseOrder.hubId),
       )
     }
 
@@ -1643,6 +1792,7 @@ class SyncCoordinatorRepository(
       localId = resolvedOrderId,
       orderCode = updatedOrder.orderCode,
       userId = currentUserId,
+      hubId = HubCatalog.normalizeHubId(updatedOrder.hubId),
       shopId = updatedOrder.shopId,
       shopCode = updatedOrder.shopCode,
       shopName = updatedOrder.shopName,
@@ -1676,7 +1826,7 @@ class SyncCoordinatorRepository(
     }
 
     if (deltas.isNotEmpty()) {
-      applyOrderStockDelta(deltas)
+      applyOrderStockDelta(deltas, HubCatalog.normalizeHubId(baseOrder.hubId))
     }
 
     return Result.success(Unit)
@@ -1717,11 +1867,13 @@ class SyncCoordinatorRepository(
       }
     }
 
+    val orderHubId = HubCatalog.normalizeHubId(baseOrder?.hubId ?: configStore.getCurrentActiveHubId())
+
     // If this order was created locally offline and never pushed anywhere yet, simply drop it locally
     if (pending != null && !pending.isUpdate && !pending.globalSynced && !pending.localServerSynced) {
       dao.deletePendingOrder(pending.localId)
       if (shouldRestoreStock && baseOrder != null) {
-        applyOrderStockDelta(OrderStockDeltaHelper.parseQuantitiesByCode(baseOrder.itemsSummary))
+        applyOrderStockDelta(OrderStockDeltaHelper.parseQuantitiesByCode(baseOrder.itemsSummary), orderHubId)
       }
       return Result.success(Unit)
     }
@@ -1730,6 +1882,7 @@ class SyncCoordinatorRepository(
       localId = targetId,
       orderCode = targetCode,
       userId = currentUserId,
+      hubId = orderHubId,
       shopId = baseOrder?.shopId.orEmpty(),
       shopCode = baseOrder?.shopCode.orEmpty(),
       shopName = baseOrder?.shopName.orEmpty(),
@@ -1757,31 +1910,39 @@ class SyncCoordinatorRepository(
     }
 
     if (shouldRestoreStock && baseOrder != null) {
-      applyOrderStockDelta(OrderStockDeltaHelper.parseQuantitiesByCode(baseOrder.itemsSummary))
+      applyOrderStockDelta(OrderStockDeltaHelper.parseQuantitiesByCode(baseOrder.itemsSummary), orderHubId)
     }
 
     return Result.success(Unit)
   }
 
-  private suspend fun applyOrderStockDelta(qtyDeltaByCode: Map<String, Int>) {
+  private suspend fun applyOrderStockDelta(
+    qtyDeltaByCode: Map<String, Int>,
+    hubId: String? = null,
+  ) {
     if (qtyDeltaByCode.isEmpty()) return
+    val cleanHubId = HubCatalog.normalizeHubId(hubId ?: configStore.getCurrentActiveHubId())
 
     val stockById = LinkedHashMap<String, StockItem>()
-    dao.getCachedStocksOnce(currentUserId).forEach { entity ->
-      val s = entity.toDomainStock()
-      stockById[s.id.ifBlank { s.productCode }] = s
-    }
+    dao.getCachedStocksOnce(currentUserId)
+      .filter { HubCatalog.belongsToHub(it.hubId, cleanHubId) }
+      .forEach { entity ->
+        val s = entity.toDomainStock()
+        stockById[s.id.ifBlank { s.productCode }] = s
+      }
     runCatching {
       withTimeoutOrNull(800L) { primary.observeStocks(currentUserId).first() }
-    }.getOrNull().orEmpty().forEach { s ->
-      val key = s.id.ifBlank { s.productCode }
-      val existing = stockById[key]
-      if (existing == null || s.updatedAtMillis() >= existing.updatedAtMillis()) {
-        stockById[key] = s
+    }.getOrNull().orEmpty()
+      .filter { HubCatalog.belongsToHub(it.hubId, cleanHubId) }
+      .forEach { s ->
+        val key = s.id.ifBlank { s.productCode }
+        val existing = stockById[key]
+        if (existing == null || s.updatedAtMillis() >= existing.updatedAtMillis()) {
+          stockById[key] = s
+        }
       }
-    }
     dao.getPendingStockUpdatesOnce()
-      .filter { belongsToActiveUser(it.userId, currentUserId) }
+      .filter { belongsToActiveUser(it.userId, currentUserId) && HubCatalog.belongsToHub(it.hubId, cleanHubId) }
       .forEach { pending ->
         val existing = stockById[pending.stockId]
         if (existing != null && (!pending.globalSynced || pending.updatedAtMillis >= existing.updatedAtMillis())) {
@@ -1798,22 +1959,24 @@ class SyncCoordinatorRepository(
 
     val prodById = LinkedHashMap<String, Product>()
     dao.getCachedProductsOnce()
-      .filter { belongsToActiveUser(it.userId, currentUserId) }
+      .filter { belongsToActiveUser(it.userId, currentUserId) && HubCatalog.belongsToHub(it.hubId, cleanHubId) }
       .forEach { entity ->
         val p = entity.toDomainProduct()
         prodById[p.id.ifBlank { p.productCode }] = p
       }
     runCatching {
       withTimeoutOrNull(800L) { primary.observeProducts(currentUserId).first() }
-    }.getOrNull().orEmpty().forEach { p ->
-      val key = p.id.ifBlank { p.productCode }
-      val existing = prodById[key]
-      if (existing == null || p.updatedAtMillis() >= existing.updatedAtMillis()) {
-        prodById[key] = p
+    }.getOrNull().orEmpty()
+      .filter { HubCatalog.belongsToHub(it.hubId, cleanHubId) }
+      .forEach { p ->
+        val key = p.id.ifBlank { p.productCode }
+        val existing = prodById[key]
+        if (existing == null || p.updatedAtMillis() >= existing.updatedAtMillis()) {
+          prodById[key] = p
+        }
       }
-    }
     dao.getPendingProductsOnce()
-      .filter { belongsToActiveUser(it.userId, currentUserId) }
+      .filter { belongsToActiveUser(it.userId, currentUserId) && HubCatalog.belongsToHub(it.hubId, cleanHubId) }
       .forEach { pending ->
         val p = pending.toDomainProduct(pendingSync = true)
         val key = p.id.ifBlank { p.productCode }
@@ -1831,10 +1994,12 @@ class SyncCoordinatorRepository(
   override suspend fun updateStockQuantity(stockId: String, newQuantity: Int): Result<Unit> {
     val safeQty = newQuantity.coerceAtLeast(0)
     val now = System.currentTimeMillis()
+    val activeHubId = configStore.getCurrentActiveHubId()
 
     // 1. Update Room cached_stocks immediately so offline UI & restarts stay accurate
     val cachedStock = dao.getCachedStocksOnce(currentUserId).firstOrNull { it.id == stockId }
     var productName = cachedStock?.productName.orEmpty()
+    var resolvedHubId = HubCatalog.normalizeHubId(cachedStock?.hubId ?: activeHubId)
     if (cachedStock != null) {
       dao.updateCachedStockQuantity(stockId, safeQty, now)
     } else {
@@ -1845,6 +2010,7 @@ class SyncCoordinatorRepository(
       }.getOrNull()
       if (fromPrimary != null) {
         productName = fromPrimary.productName
+        resolvedHubId = HubCatalog.normalizeHubId(fromPrimary.hubId)
         dao.upsertCachedStocks(
           listOf(
             CachedStockEntity.fromDomainStock(
@@ -1864,6 +2030,7 @@ class SyncCoordinatorRepository(
           PendingStockUpdateEntity(
             stockId = stockId,
             userId = currentUserId,
+            hubId = resolvedHubId,
             productName = productName.ifBlank { stockId },
             newQuantity = safeQty,
             globalSynced = false,
@@ -1894,6 +2061,7 @@ class SyncCoordinatorRepository(
         ?: StockItem(
           id = targetCloudId,
           userId = currentUserId,
+          hubId = resolvedHubId,
           productCode = "STK-${targetCloudId.takeLast(4).uppercase()}",
           productName = productName.ifBlank { "Stock Item" },
           quantity = safeQty,
@@ -1914,6 +2082,7 @@ class SyncCoordinatorRepository(
         PendingStockUpdateEntity(
           stockId = stockId,
           userId = currentUserId,
+          hubId = resolvedHubId,
           productName = productName.ifBlank { stockId },
           newQuantity = safeQty,
           globalSynced = false,
@@ -1929,6 +2098,7 @@ class SyncCoordinatorRepository(
       PendingStockUpdateEntity(
         stockId = stockId,
         userId = currentUserId,
+        hubId = resolvedHubId,
         productName = productName.ifBlank { stockId },
         newQuantity = safeQty,
         globalSynced = false,
@@ -1947,10 +2117,16 @@ class SyncCoordinatorRepository(
       "prd_${UUID.randomUUID().toString().replace("-", "").take(16)}"
     }
     val today = todayString()
+    val resolvedHubId = if (isUpdate) {
+      HubCatalog.normalizeHubId(product.hubId)
+    } else {
+      resolveCreateHubId(product.hubId, configStore.getCurrentActiveHubId())
+    }
     val normalizedProduct = normalizeProductForFirestore(
       product.copy(
         id = targetId,
         userId = currentUserId,
+        hubId = resolvedHubId,
         addedDate = product.addedDate.ifBlank { today },
       )
     )
@@ -2291,6 +2467,7 @@ class SyncCoordinatorRepository(
             ?: StockItem(
               id = targetCloudId,
               userId = currentUserId,
+              hubId = HubCatalog.normalizeHubId(stockEntity.hubId),
               productCode = "STK-${targetCloudId.takeLast(4).uppercase()}",
               productName = stockEntity.productName.ifBlank { "Stock Item" },
               quantity = stockEntity.newQuantity,
@@ -2658,7 +2835,7 @@ class SyncCoordinatorRepository(
         for (entity in cachedOrders) {
           val orderId = canonicalCloudId(entity.id.ifBlank { entity.orderCode })
           if (!existingGlobalOrderIds.contains(orderId)) {
-            val res = cloud.placeRawOrder(
+            val res = cloud.placeRawOrderWithHub(
               orderDocId = orderId,
               orderCode = entity.orderCode.ifBlank { "ORD-${System.currentTimeMillis() % 9000 + 1000}" },
               shopId = canonicalCloudId(entity.shopId.ifBlank { entity.shopCode.ifBlank { "shop_unknown" } }),
@@ -2671,6 +2848,7 @@ class SyncCoordinatorRepository(
               itemsSummary = entity.itemsSummary.ifBlank { "Order items" },
               orderDate = entity.orderDate.ifBlank { todayString() },
               note = entity.note,
+              hubId = HubCatalog.normalizeHubId(entity.hubId),
             )
             if (res.isSuccess) {
               globalMirrorCount++
@@ -2950,7 +3128,7 @@ class SyncCoordinatorRepository(
       for (order in safeLaptopOrders) {
         val targetOrderId = canonicalCloudId(order.id.ifBlank { order.orderCode })
         if (!existingOrderIds.contains(targetOrderId)) {
-          val res = cloud.placeRawOrder(
+          val res = cloud.placeRawOrderWithHub(
             orderDocId = targetOrderId,
             orderCode = order.orderCode.ifBlank { "ORD-${System.currentTimeMillis() % 9000 + 1000}" },
             shopId = canonicalCloudId(order.shopId.ifBlank { order.shopCode.ifBlank { "shop_unknown" } }),
@@ -2963,6 +3141,7 @@ class SyncCoordinatorRepository(
             itemsSummary = order.itemsSummary.ifBlank { "Order items" },
             orderDate = order.orderDate.ifBlank { todayString() },
             note = order.note,
+            hubId = HubCatalog.normalizeHubId(order.hubId),
           )
           if (res.isSuccess) pushedToGlobal++
         }
@@ -3121,10 +3300,16 @@ class SyncCoordinatorRepository(
     }
     val today = todayString()
     val prefix = if (payment.direction == PaymentDirection.PAY_SUPPLIER) "PAYOUT" else "RCPT"
+    val resolvedHubId = if (isUpdate) {
+      HubCatalog.normalizeHubId(payment.hubId)
+    } else {
+      resolveCreateHubId(payment.hubId, configStore.getCurrentActiveHubId())
+    }
     val normalizedPayment = normalizePaymentForFirestore(
       payment.copy(
         id = targetId,
         userId = currentUserId,
+        hubId = resolvedHubId,
         receiptCode = payment.receiptCode.ifBlank {
           "$prefix-2026-${(System.currentTimeMillis() % 9000 + 1000)}"
         },
@@ -3185,17 +3370,20 @@ class SyncCoordinatorRepository(
 
   private suspend fun findSupplierBillForPayment(payment: PaymentTransaction): SupplierBill? {
     val fromPending = dao.getPendingSupplierBillsOnce().firstOrNull {
-      it.localId == payment.partyId || it.remoteBillId == payment.partyId
+      HubCatalog.belongsToHub(it.hubId, payment.hubId) &&
+        (it.localId == payment.partyId || it.remoteBillId == payment.partyId)
     }?.toDomainBill(pendingSync = true)
     if (fromPending != null) return fromPending
     val fromCached = dao.getCachedSupplierBillsOnce().firstOrNull {
-      it.id == payment.partyId || (payment.partyCode.isNotBlank() && it.supplierCode == payment.partyCode && it.billNumber == payment.invoiceRef)
+      HubCatalog.belongsToHub(it.hubId, payment.hubId) &&
+        (it.id == payment.partyId || (payment.partyCode.isNotBlank() && it.supplierCode == payment.partyCode && it.billNumber == payment.invoiceRef))
     }?.toDomainBill()
     if (fromCached != null) return fromCached
     return runCatching {
       withTimeoutOrNull(800L) {
         primary.observeSupplierBills(currentUserId).first().firstOrNull {
-          it.id == payment.partyId || (payment.partyCode.isNotBlank() && it.supplierCode == payment.partyCode)
+          HubCatalog.belongsToHub(it.hubId, payment.hubId) &&
+            (it.id == payment.partyId || (payment.partyCode.isNotBlank() && it.supplierCode == payment.partyCode))
         }
       }
     }.getOrNull()
@@ -3210,10 +3398,16 @@ class SyncCoordinatorRepository(
     }
     val today = todayString()
     val computedStatus = PaymentLedgerHelper.effectiveSupplierStatus(bill)
+    val resolvedHubId = if (isUpdate) {
+      HubCatalog.normalizeHubId(bill.hubId)
+    } else {
+      resolveCreateHubId(bill.hubId, configStore.getCurrentActiveHubId())
+    }
     val normalizedBill = normalizeSupplierBillForFirestore(
       bill.copy(
         id = targetId,
         userId = currentUserId,
+        hubId = resolvedHubId,
         billDate = bill.billDate.ifBlank { today },
         dueDate = bill.dueDate.ifBlank { today },
         status = computedStatus,
@@ -3444,7 +3638,7 @@ class SyncCoordinatorRepository(
               note = entity.note,
             )
           else ->
-            cloud.placeRawOrder(
+            cloud.placeRawOrderWithHub(
               orderDocId = targetOrderId,
               orderCode = entity.orderCode,
               shopId = targetShopId,
@@ -3457,6 +3651,7 @@ class SyncCoordinatorRepository(
               itemsSummary = entity.itemsSummary,
               orderDate = entity.orderDate,
               note = entity.note,
+              hubId = HubCatalog.normalizeHubId(entity.hubId),
             )
         }
         if (res.isSuccess) {
@@ -3466,7 +3661,7 @@ class SyncCoordinatorRepository(
           val code = (err as? FirebaseFirestoreException)?.code
           var recovered = false
           if (entity.isUpdate && !entity.pendingDelete && code == FirebaseFirestoreException.Code.NOT_FOUND) {
-            val createRes = cloud.placeRawOrder(
+            val createRes = cloud.placeRawOrderWithHub(
               orderDocId = targetOrderId,
               orderCode = entity.orderCode,
               shopId = targetShopId.ifBlank { entity.shopCode.ifBlank { "shop_unknown" } },
@@ -3479,6 +3674,7 @@ class SyncCoordinatorRepository(
               itemsSummary = entity.itemsSummary.ifBlank { "Order items" },
               orderDate = entity.orderDate.ifBlank { todayString() },
               note = entity.note,
+              hubId = HubCatalog.normalizeHubId(entity.hubId),
             )
             if (createRes.isSuccess) {
               globalOk = true
@@ -3553,6 +3749,7 @@ class SyncCoordinatorRepository(
       InquiryStatus.PENDING_INQUIRY
     }
     return shop.copy(
+      hubId = HubCatalog.normalizeHubId(shop.hubId),
       shopCode = cleanCode,
       name = shop.name.trim().ifBlank { "Unnamed Shop" }.take(120),
       ownerName = shop.ownerName.trim().ifBlank { "Owner" }.take(100),
@@ -3582,6 +3779,7 @@ class SyncCoordinatorRepository(
       .ifBlank { "R-${UUID.randomUUID().toString().take(8)}" }
     return route.copy(
       id = cleanId,
+      hubId = HubCatalog.normalizeHubId(route.hubId),
       name = route.name.trim().ifBlank { cleanId }.take(120),
       vehicle = route.vehicle.trim().take(120),
       maxCrates = route.maxCrates.coerceIn(1, 500),
@@ -3655,10 +3853,16 @@ class SyncCoordinatorRepository(
       "supdir_${UUID.randomUUID().toString().replace("-", "").take(16)}"
     }
     val today = todayString()
+    val resolvedHubId = if (isUpdate) {
+      HubCatalog.normalizeHubId(supplier.hubId)
+    } else {
+      resolveCreateHubId(supplier.hubId, configStore.getCurrentActiveHubId())
+    }
     val normalizedSupplier = normalizeSupplierForFirestore(
       supplier.copy(
         id = targetId,
         userId = currentUserId,
+        hubId = resolvedHubId,
         addedDate = supplier.addedDate.ifBlank { today },
       )
     )
@@ -3879,6 +4083,7 @@ class SyncCoordinatorRepository(
     root.put("exportedAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()))
     root.put("exportedAtMillis", System.currentTimeMillis())
     root.put("userId", currentUserId)
+    root.put("activeHubId", configStore.getCurrentActiveHubId())
     root.put("mode", if (isLocalTestMode) "local_test" else "google_cloud")
 
     root.put(
@@ -3916,6 +4121,7 @@ class SyncCoordinatorRepository(
           put(
             JSONObject().apply {
               put("id", r.id)
+              put("hubId", HubCatalog.normalizeHubId(r.hubId))
               put("name", r.name)
               put("vehicle", r.vehicle)
               put("maxCrates", r.maxCrates)
@@ -3940,6 +4146,7 @@ class SyncCoordinatorRepository(
             JSONObject().apply {
               put("id", s.id)
               put("userId", s.userId)
+              put("hubId", HubCatalog.normalizeHubId(s.hubId))
               put("shopCode", s.shopCode)
               put("name", s.name)
               put("ownerName", s.ownerName)
@@ -3976,6 +4183,7 @@ class SyncCoordinatorRepository(
             JSONObject().apply {
               put("id", o.id)
               put("userId", o.userId)
+              put("hubId", HubCatalog.normalizeHubId(o.hubId))
               put("orderCode", o.orderCode)
               put("shopId", o.shopId)
               put("shopCode", o.shopCode)
@@ -4003,6 +4211,7 @@ class SyncCoordinatorRepository(
             JSONObject().apply {
               put("id", st.id)
               put("userId", st.userId)
+              put("hubId", HubCatalog.normalizeHubId(st.hubId))
               put("productCode", st.productCode)
               put("productName", st.productName)
               put("packSize", st.packSize)
@@ -4025,6 +4234,7 @@ class SyncCoordinatorRepository(
             JSONObject().apply {
               put("id", p.id)
               put("userId", p.userId)
+              put("hubId", HubCatalog.normalizeHubId(p.hubId))
               put("productCode", p.productCode)
               put("sku", p.sku)
               put("barcode", p.barcode)
@@ -4060,6 +4270,7 @@ class SyncCoordinatorRepository(
             JSONObject().apply {
               put("id", pay.id)
               put("userId", pay.userId)
+              put("hubId", HubCatalog.normalizeHubId(pay.hubId))
               put("receiptCode", pay.receiptCode)
               put("direction", pay.direction)
               put("partyId", pay.partyId)
@@ -4087,6 +4298,7 @@ class SyncCoordinatorRepository(
             JSONObject().apply {
               put("id", b.id)
               put("userId", b.userId)
+              put("hubId", HubCatalog.normalizeHubId(b.hubId))
               put("supplierCode", b.supplierCode)
               put("supplierName", b.supplierName)
               put("contactPerson", b.contactPerson)
@@ -4116,6 +4328,7 @@ class SyncCoordinatorRepository(
             JSONObject().apply {
               put("id", sup.id)
               put("userId", sup.userId)
+              put("hubId", HubCatalog.normalizeHubId(sup.hubId))
               put("supplierCode", sup.supplierCode)
               put("name", sup.name)
               put("category", sup.category)
@@ -4157,9 +4370,11 @@ class SyncCoordinatorRepository(
       it.id == targetOrderId || it.id == rawId || (order.orderCode.isNotBlank() && it.orderCode == order.orderCode)
     }
     val resolvedShopId = canonicalCloudId(order.shopId.ifBlank { order.shopCode })
+    val targetHubId = resolveCreateHubId(order.hubId, configStore.getCurrentActiveHubId())
     val cleanOrder = order.copy(
       id = targetOrderId,
       userId = currentUserId,
+      hubId = targetHubId,
       shopId = resolvedShopId,
       orderCode = order.orderCode.ifBlank { "ORD-${(now % 9000 + 1000)}" },
       routeId = order.routeId.ifBlank { RoutesCatalog.UNALLOCATED },
@@ -4175,6 +4390,7 @@ class SyncCoordinatorRepository(
       localId = targetOrderId,
       orderCode = cleanOrder.orderCode,
       userId = currentUserId,
+      hubId = targetHubId,
       shopId = resolvedShopId,
       shopCode = cleanOrder.shopCode.ifBlank { "SHP-000" },
       shopName = cleanOrder.shopName.ifBlank { "Retail Shop" },

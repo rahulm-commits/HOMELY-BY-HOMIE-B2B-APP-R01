@@ -853,7 +853,7 @@ fun ShopLocationSectionCard(
         OutlinedTextField(
           value = address,
           onValueChange = onAddressChange,
-          placeholder = { Text("Enter shop address or area (e.g. Edappally, Kochi, Kerala)") },
+          placeholder = { Text("Enter shop address or area (e.g. Main Road, City, State)") },
           minLines = 3,
           shape = RoundedCornerShape(12.dp),
           colors = OutlinedTextFieldDefaults.colors(

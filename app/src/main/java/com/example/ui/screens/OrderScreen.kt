@@ -47,12 +47,11 @@ import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,13 +80,17 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
 import com.example.data.model.InquiryStatus
 import com.example.data.model.OrderRecord
 import com.example.data.model.OrderStatus
 import com.example.data.model.RoutesCatalog
 import com.example.data.model.Shop
 import com.example.data.model.ShopStatus
+import com.example.ui.components.HomelyModuleTopBar
 import com.example.ui.components.StandardCompactSearchBar
+import com.example.ui.components.StandardEmptyStateCard
+import com.example.ui.components.StandardFilterChip
 import com.example.ui.components.StandardRouteDropdown
 import com.example.ui.components.formatInr
 import com.example.ui.components.openDialer
@@ -114,6 +117,10 @@ fun OrderScreen(
   onMarkInquiryStatus: (shopId: String, newStatus: String, feedback: String) -> Unit,
   onEditOrderClick: (OrderRecord) -> Unit = {},
   onDeleteOrderClick: (OrderRecord) -> Unit = {},
+  pendingQueueCount: Int = 0,
+  onOpenSyncServers: () -> Unit = {},
+  activeHubName: String = HubCatalog.DEFAULT_HUB_NAME,
+  onOpenHubSwitcher: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -172,47 +179,23 @@ fun OrderScreen(
   ) {
     // Scrollable Top Header + Route Filter
     item(key = "order_top_widgets") {
-      Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth(),
+      HomelyModuleTopBar(
+        title = "Orders & Inquiry",
+        hubName = activeHubName,
+        onHubClick = onOpenHubSwitcher,
+        hubTestTag = "order_hub_pill",
+        subtitle = "$totalRemainingOnAll/${activeShops.size} calls left",
+        onSyncClick = onOpenSyncServers,
+        syncTestTag = "order_sync_button",
+        pendingSyncCount = pendingQueueCount,
+        showBottomDivider = false,
       ) {
-        Column(
-          modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text = "Orders & Inquiry",
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Surface(
-              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-              shape = RoundedCornerShape(999.dp),
-            ) {
-              Text(
-                text = "$totalRemainingOnAll/${activeShops.size} calls left",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-              )
-            }
-          }
-
-          StandardRouteDropdown(
-            selectedRoute = selectedRoute,
-            routes = routes,
-            onRouteSelected = { selectedRoute = it },
-            fieldTestTag = "order_route_filter",
-          )
-        }
+        StandardRouteDropdown(
+          selectedRoute = selectedRoute,
+          routes = routes,
+          onRouteSelected = { selectedRoute = it },
+          fieldTestTag = "order_route_filter",
+        )
       }
     }
 
@@ -249,31 +232,11 @@ fun OrderScreen(
                   OrderSectionTab.UNATTENDED -> unattendedShops.size
                   OrderSectionTab.NO_ORDERS -> noOrderShops.size
                 }
-                val isSelected = selectedSection == tab
-                FilterChip(
-                  selected = isSelected,
+                StandardFilterChip(
+                  label = "${tab.label} ($count)",
+                  selected = selectedSection == tab,
                   onClick = { selectedSection = tab },
-                  colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                  ),
-                  border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = isSelected,
-                    borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                  ),
-                  label = {
-                    Text(
-                      text = "${tab.label} ($count)",
-                      style = MaterialTheme.typography.labelMedium,
-                      fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                    )
-                  },
-                  modifier = Modifier
-                    .height(34.dp)
-                    .testTag("order_tab_${tab.name.lowercase()}"),
+                  modifier = Modifier.testTag("order_tab_${tab.name.lowercase()}"),
                 )
               }
             }
@@ -384,16 +347,11 @@ private fun LazyListScope.inquiryShopListItems(
 ) {
   if (shops.isEmpty()) {
     item {
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 12.dp, vertical = 36.dp),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = emptyLabel,
-          style = MaterialTheme.typography.bodyLarge,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+      Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 16.dp)) {
+        StandardEmptyStateCard(
+          icon = Icons.Rounded.Storefront,
+          title = emptyLabel,
+          subtitle = "Switch routes or filter tabs above to view shops in this section.",
         )
       }
     }
@@ -890,25 +848,13 @@ private fun LazyListScope.confirmedOrdersListItems(
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(horizontal = 12.dp, vertical = 40.dp),
-        contentAlignment = Alignment.Center,
+          .padding(horizontal = 12.dp, vertical = 16.dp),
       ) {
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(
-            imageVector = Icons.AutoMirrored.Rounded.ReceiptLong,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-            modifier = Modifier.size(48.dp),
-          )
-          Text(
-            text = "No confirmed orders matching this filter",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
+        StandardEmptyStateCard(
+          icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+          title = "No confirmed orders",
+          subtitle = "No confirmed orders matching this filter.",
+        )
       }
     }
   } else {

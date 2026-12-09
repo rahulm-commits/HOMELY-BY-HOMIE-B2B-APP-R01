@@ -232,6 +232,8 @@ fun InteractiveRouteMapViewport(
   onCancelMapEdit: () -> Unit = {},
   onSaveMapEdit: () -> Unit = {},
   focusShopTrigger: Int = 0,
+  defaultCenterLat: Double? = null,
+  defaultCenterLng: Double? = null,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -312,6 +314,8 @@ fun InteractiveRouteMapViewport(
       focusTopObstructionDp = 86f,
       focusBottomObstructionDp = if (!isEditMode && selectedShop != null) 140f else 0f,
       editingTargetRouteId = editDraft?.targetRouteId,
+      defaultCenterLat = defaultCenterLat,
+      defaultCenterLng = defaultCenterLng,
       onPinSelected = { shopId ->
         val tapped = previewShops.firstOrNull { it.id == shopId }
         if (isEditMode && tapped != null) {

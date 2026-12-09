@@ -56,8 +56,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -91,13 +89,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.model.HubCatalog
 import com.example.data.model.Product
 import com.example.data.model.ProductCatalogHelper
 import com.example.data.model.ProductStatus
 import com.example.ui.components.CompactDropdownMenuItem
+import com.example.ui.components.HomelyModuleTopBar
 import com.example.ui.components.InlineQuickDeltaPill
 import com.example.ui.components.QuickStockAdjustDialog
 import com.example.ui.components.StandardCompactSearchBar
+import com.example.ui.components.StandardEmptyStateCard
+import com.example.ui.components.StandardFilterChip
 import com.example.ui.components.rememberThumbnailImageRequest
 import com.example.ui.theme.semanticColors
 
@@ -125,6 +127,8 @@ fun ProductsScreen(
   onEditProductClick: (Product) -> Unit,
   onChangeProductStatus: (productId: String, newStatus: String, feedbackLabel: String) -> Unit,
   onUpdateProductStock: (productId: String, newQuantity: Int, productName: String) -> Unit,
+  activeHubName: String = HubCatalog.DEFAULT_HUB_NAME,
+  onOpenHubSwitcher: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var searchQuery by remember { mutableStateOf("") }
@@ -206,218 +210,83 @@ fun ProductsScreen(
       contentPadding = PaddingValues(bottom = 82.dp),
       verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-      // Scrollable Top App Identity Header
+      // Scrollable Top Identity Header
       item(key = "products_identity_header") {
-        Surface(
-          color = MaterialTheme.colorScheme.surface,
-          tonalElevation = 0.dp,
-          shadowElevation = 2.dp,
-          modifier = Modifier.fillMaxWidth(),
+        HomelyModuleTopBar(
+          title = "Products",
+          hubName = activeHubName,
+          onHubClick = onOpenHubSwitcher,
+          hubTestTag = "products_hub_pill",
+          subtitle = "SKUs, pricing & stock • $lowAndInactiveCount alerts",
+          onSearchClick = { showSearchBarFocusedHint = !showSearchBarFocusedHint },
+          isSearchActive = showSearchBarFocusedHint,
+          searchTestTag = "header_search_button",
+          searchContentDescription = "Search catalog",
+          notificationCount = lowAndInactiveCount,
+          onNotificationsClick = { selectedTab = ProductStatusTab.LOW_STOCK },
+          notificationsTestTag = "header_alerts_button",
+          notificationsContentDescription = "Low stock & inactive alerts",
+          onSyncClick = onOpenSyncServers,
+          syncTestTag = "products_sync_button",
+          syncIcon = Icons.Rounded.Person,
+          syncContentDescription = "Sync & account status",
+          pendingSyncCount = offlinePendingCount,
         ) {
-          Column(modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
             Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(5.dp),
               modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onOpenSyncServers)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             ) {
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = "HOMELY BY HOMIE",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.primary,
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                  Text(
-                    text = "Products",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                  )
-                  Text(
-                    text = "• Kochi Central Hub",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-              }
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-              ) {
-                IconButton(
-                  onClick = { showSearchBarFocusedHint = !showSearchBarFocusedHint },
-                  modifier = Modifier.testTag("header_search_button"),
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = "Search catalog",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-                IconButton(
-                  onClick = { selectedTab = ProductStatusTab.LOW_STOCK },
-                  modifier = Modifier.testTag("header_alerts_button"),
-                ) {
-                  BadgedBox(
-                    badge = {
-                      if (lowAndInactiveCount > 0) {
-                        Badge(
-                          containerColor = MaterialTheme.semanticColors.danger,
-                          contentColor = Color.White,
-                        ) {
-                          Text("$lowAndInactiveCount")
-                        }
-                      }
-                    },
-                  ) {
-                    Icon(
-                      imageVector = Icons.Rounded.Notifications,
-                      contentDescription = "Low stock & inactive alerts",
-                      tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
-                }
-                Surface(
-                  color = MaterialTheme.colorScheme.primaryContainer,
-                  shape = CircleShape,
-                  modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onOpenSyncServers),
-                ) {
-                  Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                      imageVector = Icons.Rounded.Person,
-                      contentDescription = "Sync & account status",
-                      tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                      modifier = Modifier.size(19.dp),
-                    )
-                  }
-                }
-              }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-          }
-        }
-      }
-
-      // Scrollable Overview Header + Top Add Product Button
-      item(key = "products_overview_header") {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(
-              text = "Products",
-              style = MaterialTheme.typography.headlineSmall,
-              color = MaterialTheme.colorScheme.onBackground,
-              fontWeight = FontWeight.Bold,
-            )
-            Text(
-              text = "Manage your grocery product catalogue",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-          Button(
-            onClick = onAddProductClick,
-            shape = RoundedCornerShape(10.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            modifier = Modifier.testTag("top_add_product_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Add,
-              contentDescription = null,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("Add Product", style = MaterialTheme.typography.labelLarge)
-          }
-        }
-      }
-
-      // Scrollable Hub Status & Live Sync Bar
-      item(key = "products_hub_status") {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Surface(
-            color = MaterialTheme.semanticColors.successContainer,
-            shape = CircleShape,
-            border = BorderStroke(1.dp, MaterialTheme.semanticColors.success.copy(alpha = 0.35f)),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Box(
-                modifier = Modifier
-                  .size(7.dp)
-                  .clip(CircleShape)
-                  .background(MaterialTheme.semanticColors.success),
+              Icon(
+                imageVector = if (offlinePendingCount > 0) Icons.Rounded.CloudOff else Icons.Rounded.CloudDone,
+                contentDescription = null,
+                tint = if (offlinePendingCount > 0) {
+                  MaterialTheme.semanticColors.warning
+                } else {
+                  MaterialTheme.semanticColors.success
+                },
+                modifier = Modifier.size(14.dp),
               )
               Text(
-                text = "Kochi Central Hub",
+                text = if (offlinePendingCount > 0) {
+                  "$offlinePendingCount pending sync • $totalCount SKUs"
+                } else {
+                  "$totalCount SKUs • Live Synced"
+                },
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.semanticColors.success,
-                fontWeight = FontWeight.SemiBold,
+                color = if (offlinePendingCount > 0) {
+                  MaterialTheme.semanticColors.warning
+                } else {
+                  MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             }
-          }
-
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier
-              .clip(RoundedCornerShape(8.dp))
-              .clickable(onClick = onOpenSyncServers)
-              .padding(horizontal = 4.dp, vertical = 2.dp),
-          ) {
-            Icon(
-              imageVector = if (offlinePendingCount > 0) Icons.Rounded.CloudOff else Icons.Rounded.CloudDone,
-              contentDescription = null,
-              tint = if (offlinePendingCount > 0) {
-                MaterialTheme.semanticColors.warning
-              } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-              },
-              modifier = Modifier.size(14.dp),
-            )
-            Text(
-              text = if (offlinePendingCount > 0) {
-                "$offlinePendingCount pending sync"
-              } else {
-                "Live Inventory Synced"
-              },
-              style = MaterialTheme.typography.labelMedium,
-              color = if (offlinePendingCount > 0) {
-                MaterialTheme.semanticColors.warning
-              } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-              },
-            )
+            Button(
+              onClick = onAddProductClick,
+              shape = RoundedCornerShape(10.dp),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+              modifier = Modifier
+                .heightIn(min = 38.dp)
+                .testTag("top_add_product_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Add Product", style = MaterialTheme.typography.labelMedium)
+            }
           }
         }
       }
@@ -600,29 +469,10 @@ fun ProductsScreen(
                   horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                   categoryChips.forEach { category ->
-                    val selected = selectedCategory == category
-                    FilterChip(
-                      selected = selected,
+                    StandardFilterChip(
+                      label = category,
+                      selected = selectedCategory == category,
                       onClick = { selectedCategory = category },
-                      colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                      ),
-                      border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = selected,
-                        borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                      ),
-                      label = {
-                        Text(
-                          text = category,
-                          style = MaterialTheme.typography.labelMedium,
-                          maxLines = 1,
-                        )
-                      },
-                      modifier = Modifier.height(34.dp),
                     )
                   }
                 }
@@ -670,47 +520,18 @@ fun ProductsScreen(
       // Empty State or Filtered Product Cards
       if (filteredProducts.isEmpty()) {
         item {
-          Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 12.dp),
-          ) {
-            Column(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Inventory2,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(40.dp),
-              )
-              Text(
-                text = "No matching products",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-              )
-              Text(
-                text = "Adjust filters or tap + Add Product to register a new SKU.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              OutlinedButton(
-                onClick = {
-                  searchQuery = ""
-                  selectedTab = ProductStatusTab.ALL
-                  selectedCategory = "All Categories"
-                },
-              ) {
-                Text("Reset Filters")
-              }
-            }
+          Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+            StandardEmptyStateCard(
+              icon = Icons.Rounded.Inventory2,
+              title = "No matching products",
+              subtitle = "Adjust filters or tap + Add Product to register a new SKU.",
+              actionLabel = "Reset Filters",
+              onActionClick = {
+                searchQuery = ""
+                selectedTab = ProductStatusTab.ALL
+                selectedCategory = "All Categories"
+              },
+            )
           }
         }
       } else {
@@ -1496,15 +1317,10 @@ private fun BarcodeQuickLookupDialog(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             samples.forEach { sample ->
-              FilterChip(
+              StandardFilterChip(
+                label = sample.sku.ifBlank { sample.productCode },
                 selected = false,
                 onClick = { onApplyQuery(sample.sku.ifBlank { sample.productCode }) },
-                label = {
-                  Text(
-                    text = sample.sku.ifBlank { sample.productCode },
-                    style = MaterialTheme.typography.labelSmall,
-                  )
-                },
               )
             }
           }

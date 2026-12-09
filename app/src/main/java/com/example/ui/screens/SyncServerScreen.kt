@@ -66,8 +66,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -97,6 +95,7 @@ import com.example.data.local.PendingSupplierBillEntity
 import com.example.data.local.PendingSupplierEntity
 import com.example.data.local.ServerSettings
 import com.example.data.remote.LaptopHealthInfo
+import com.example.ui.components.HomelyDetailTopBar
 import com.example.ui.theme.semanticColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -241,33 +240,13 @@ fun SyncServerScreen(
   Scaffold(
     contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        TopAppBar(
-          colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-          ),
-          navigationIcon = {
-            IconButton(onClick = onBack, modifier = Modifier.testTag("sync_back_button")) {
-              Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-            }
-          },
-          title = {
-            Column {
-              Text(
-                text = "Phone Queue & Dual Servers",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-              )
-              Text(
-                text = "Offline Storage • Global Cloud • Laptop LAN",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          },
-        )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-      }
+      HomelyDetailTopBar(
+        title = "Phone Queue & Dual Servers",
+        subtitle = "Offline Storage • Global Cloud • Laptop LAN",
+        leadingIcon = Icons.Rounded.Sync,
+        backTestTag = "sync_back_button",
+        onBack = onBack,
+      )
     },
   ) { innerPadding ->
     LazyColumn(

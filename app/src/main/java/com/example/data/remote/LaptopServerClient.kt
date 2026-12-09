@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import com.example.data.local.ServerConfigStore
 import com.example.data.model.DeliveryRoute
+import com.example.data.model.HubCatalog
 import com.example.data.model.OrderRecord
 import com.example.data.model.PaymentTransaction
 import com.example.data.model.Product
@@ -318,6 +319,7 @@ class LaptopServerClient {
   private fun shopToJson(shop: Shop): JSONObject = JSONObject().apply {
     put("id", shop.id.ifBlank { shop.shopCode })
     put("userId", shop.userId)
+    put("hubId", HubCatalog.normalizeHubId(shop.hubId))
     put("shopCode", shop.shopCode)
     put("name", shop.name)
     put("ownerName", shop.ownerName)
@@ -348,6 +350,7 @@ class LaptopServerClient {
     return Shop(
       id = obj.optString("id", obj.optString("shopCode")),
       userId = obj.optString("userId", ""),
+      hubId = HubCatalog.normalizeHubId(obj.optString("hubId", "")),
       shopCode = obj.optString("shopCode", ""),
       name = obj.optString("name", ""),
       ownerName = obj.optString("ownerName", ""),
@@ -378,6 +381,7 @@ class LaptopServerClient {
   private fun orderToJson(order: OrderRecord): JSONObject = JSONObject().apply {
     put("id", order.id.ifBlank { order.orderCode })
     put("userId", order.userId)
+    put("hubId", HubCatalog.normalizeHubId(order.hubId))
     put("orderCode", order.orderCode)
     put("shopId", order.shopId)
     put("shopCode", order.shopCode)
@@ -398,6 +402,7 @@ class LaptopServerClient {
     return OrderRecord(
       id = obj.optString("id", obj.optString("orderCode")),
       userId = obj.optString("userId", ""),
+      hubId = HubCatalog.normalizeHubId(obj.optString("hubId", "")),
       orderCode = obj.optString("orderCode", ""),
       shopId = obj.optString("shopId", ""),
       shopCode = obj.optString("shopCode", ""),
@@ -417,6 +422,7 @@ class LaptopServerClient {
 
   private fun routeToJson(route: DeliveryRoute): JSONObject = JSONObject().apply {
     put("id", route.id)
+    put("hubId", HubCatalog.normalizeHubId(route.hubId))
     put("name", route.name)
     put("vehicle", route.vehicle)
     put("maxCrates", route.maxCrates)
@@ -454,6 +460,7 @@ class LaptopServerClient {
       colorIndex = obj.optInt("colorIndex", 0),
       isActive = obj.optBoolean("isActive", true),
       stopOrderIds = stopIds,
+      hubId = HubCatalog.normalizeHubId(obj.optString("hubId", "")),
     )
   }
 
@@ -561,6 +568,7 @@ class LaptopServerClient {
   private fun productToJson(p: Product): JSONObject = JSONObject().apply {
     put("id", p.id.ifBlank { p.productCode })
     put("userId", p.userId)
+    put("hubId", HubCatalog.normalizeHubId(p.hubId))
     put("productCode", p.productCode)
     put("sku", p.sku)
     put("barcode", p.barcode)
@@ -591,6 +599,7 @@ class LaptopServerClient {
     return Product(
       id = obj.optString("id", obj.optString("productCode")),
       userId = obj.optString("userId", ""),
+      hubId = HubCatalog.normalizeHubId(obj.optString("hubId", "")),
       productCode = obj.optString("productCode", ""),
       sku = obj.optString("sku", ""),
       barcode = obj.optString("barcode", ""),
@@ -621,6 +630,7 @@ class LaptopServerClient {
   private fun paymentToJson(p: PaymentTransaction): JSONObject = JSONObject().apply {
     put("id", p.id.ifBlank { p.receiptCode })
     put("userId", p.userId)
+    put("hubId", HubCatalog.normalizeHubId(p.hubId))
     put("receiptCode", p.receiptCode)
     put("direction", p.direction)
     put("partyId", p.partyId)
@@ -641,6 +651,7 @@ class LaptopServerClient {
     return PaymentTransaction(
       id = obj.optString("id", obj.optString("receiptCode")),
       userId = obj.optString("userId", ""),
+      hubId = HubCatalog.normalizeHubId(obj.optString("hubId", "")),
       receiptCode = obj.optString("receiptCode", ""),
       direction = obj.optString("direction", "collect"),
       partyId = obj.optString("partyId", ""),
@@ -661,6 +672,7 @@ class LaptopServerClient {
   private fun supplierBillToJson(b: SupplierBill): JSONObject = JSONObject().apply {
     put("id", b.id.ifBlank { b.billNumber })
     put("userId", b.userId)
+    put("hubId", HubCatalog.normalizeHubId(b.hubId))
     put("supplierCode", b.supplierCode)
     put("supplierName", b.supplierName)
     put("contactPerson", b.contactPerson)
@@ -683,6 +695,7 @@ class LaptopServerClient {
     return SupplierBill(
       id = obj.optString("id", obj.optString("billNumber")),
       userId = obj.optString("userId", ""),
+      hubId = HubCatalog.normalizeHubId(obj.optString("hubId", "")),
       supplierCode = obj.optString("supplierCode", ""),
       supplierName = obj.optString("supplierName", ""),
       contactPerson = obj.optString("contactPerson", ""),
@@ -705,6 +718,7 @@ class LaptopServerClient {
   private fun supplierToJson(s: Supplier): JSONObject = JSONObject().apply {
     put("id", s.id.ifBlank { s.supplierCode })
     put("userId", s.userId)
+    put("hubId", HubCatalog.normalizeHubId(s.hubId))
     put("supplierCode", s.supplierCode)
     put("name", s.name)
     put("category", s.category)
@@ -734,6 +748,7 @@ class LaptopServerClient {
     return Supplier(
       id = obj.optString("id", obj.optString("supplierCode")),
       userId = obj.optString("userId", ""),
+      hubId = HubCatalog.normalizeHubId(obj.optString("hubId", "")),
       supplierCode = obj.optString("supplierCode", ""),
       name = obj.optString("name", ""),
       category = obj.optString("category", ""),

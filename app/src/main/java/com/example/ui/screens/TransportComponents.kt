@@ -102,8 +102,12 @@ import com.example.data.model.DeliveryRoute
 import com.example.data.model.RoutesCatalog
 import com.example.data.remote.NavigationRouteResult
 import com.example.data.remote.TurnStep
+import com.example.ui.components.HomelyHeaderIconButton
+import com.example.ui.components.HomelyModuleTopBar
 import com.example.ui.components.NavigationMapPin
 import com.example.ui.components.RealOsmMapView
+import com.example.ui.components.StandardCompactSearchBar
+import com.example.ui.components.StandardFilterChip
 import com.example.ui.components.StopPinState
 import com.example.ui.components.formatDistanceShort
 import com.example.ui.components.formatInr
@@ -123,149 +127,42 @@ fun TransportTopBar(
   onNotificationsClick: () -> Unit,
   onProfileSyncClick: () -> Unit,
   showInlineSearchBar: Boolean = true,
+  onHubClick: (() -> Unit)? = null,
+  subtitle: String? = "$partnerTitle • $pendingCount pending",
   modifier: Modifier = Modifier,
 ) {
-  Surface(
-    color = MaterialTheme.colorScheme.surface,
-    shadowElevation = 2.dp,
-    modifier = modifier.fillMaxWidth(),
-  ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 12.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = "HOMELY BY HOMIE",
-            style = MaterialTheme.typography.labelSmall.copy(
-              fontSize = 10.5.sp,
-              letterSpacing = 0.8.sp,
-            ),
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-          )
-          Spacer(modifier = Modifier.height(2.dp))
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-          ) {
-            Text(
-              text = partnerTitle,
-              style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f, fill = false),
-            )
-            Text(
-              text = "• $hubSubtitle",
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.Medium,
-              color = MaterialTheme.colorScheme.secondary,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-          Box(
-            modifier = Modifier
-              .minimumInteractiveComponentSize()
-              .size(44.dp)
-              .clip(CircleShape)
-              .clickable(onClick = onToggleSearch)
-              .testTag("transport_search_button"),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Search,
-              contentDescription = "Search route stops",
-              tint = if (showSearch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.size(22.dp),
-            )
-          }
-
-          Box(
-            modifier = Modifier
-              .minimumInteractiveComponentSize()
-              .size(44.dp)
-              .clip(CircleShape)
-              .clickable(onClick = onNotificationsClick)
-              .testTag("transport_notifications_button"),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Notifications,
-              contentDescription = "Pending delivery stops",
-              tint = MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.size(22.dp),
-            )
-            if (pendingCount > 0) {
-              Surface(
-                color = MaterialTheme.colorScheme.error,
-                shape = CircleShape,
-                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
-                modifier = Modifier
-                  .align(Alignment.TopEnd)
-                  .offset(x = (-4).dp, y = 4.dp)
-                  .size(18.dp),
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Text(
-                    text = pendingCount.coerceAtMost(99).toString(),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onError,
-                  )
-                }
-              }
-            }
-          }
-
-          Surface(
-            color = MaterialTheme.colorScheme.primary,
-            shape = CircleShape,
-            shadowElevation = 2.dp,
-            modifier = Modifier
-              .padding(start = 2.dp)
-              .minimumInteractiveComponentSize()
-              .size(38.dp)
-              .clip(CircleShape)
-              .clickable(onClick = onProfileSyncClick)
-              .testTag("transport_profile_sync_button"),
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(
-                imageVector = Icons.Rounded.Person,
-                contentDescription = "Sync & Partner Account",
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(20.dp),
-              )
-            }
-          }
-        }
-      }
-
-      if (showInlineSearchBar) {
+  HomelyModuleTopBar(
+    title = "Transport",
+    hubName = hubSubtitle,
+    onHubClick = onHubClick,
+    hubTestTag = "transport_hub_pill",
+    subtitle = subtitle,
+    onSearchClick = onToggleSearch,
+    isSearchActive = showSearch,
+    searchTestTag = "transport_search_button",
+    searchContentDescription = "Search route stops",
+    notificationCount = pendingCount,
+    onNotificationsClick = onNotificationsClick,
+    notificationsTestTag = "transport_notifications_button",
+    notificationsContentDescription = "Pending delivery stops",
+    onSyncClick = onProfileSyncClick,
+    syncTestTag = "transport_profile_sync_button",
+    syncIcon = Icons.Rounded.Person,
+    syncContentDescription = "Sync & Partner Account",
+    modifier = modifier,
+    bottomContent = if (showInlineSearchBar && showSearch) {
+      {
         TransportSearchBar(
           showSearch = showSearch,
           searchQuery = searchQuery,
           onSearchQueryChange = onSearchQueryChange,
+          barModifier = Modifier,
         )
       }
-
-      HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-    }
-  }
+    } else {
+      null
+    },
+  )
 }
 
 @Composable
@@ -274,32 +171,16 @@ fun TransportSearchBar(
   searchQuery: String,
   onSearchQueryChange: (String) -> Unit,
   modifier: Modifier = Modifier,
+  barModifier: Modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
 ) {
   AnimatedVisibility(visible = showSearch, modifier = modifier) {
-    OutlinedTextField(
-      value = searchQuery,
-      onValueChange = onSearchQueryChange,
-      placeholder = { Text("Filter stops by shop name, code, or order...") },
-      leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-      trailingIcon = {
-        if (searchQuery.isNotEmpty()) {
-          Icon(
-            imageVector = Icons.Rounded.Close,
-            contentDescription = "Clear search",
-            modifier = Modifier.clickable { onSearchQueryChange("") },
-          )
-        }
-      },
-      singleLine = true,
-      shape = RoundedCornerShape(12.dp),
-      colors = OutlinedTextFieldDefaults.colors(
-        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        focusedContainerColor = MaterialTheme.colorScheme.surface,
-      ),
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 10.dp, vertical = 4.dp)
-        .testTag("transport_search_input"),
+    StandardCompactSearchBar(
+      query = searchQuery,
+      onQueryChange = onSearchQueryChange,
+      placeholder = "Filter stops by shop name, code, or order...",
+      fieldTestTag = "transport_search_input",
+      containerColor = MaterialTheme.colorScheme.surface,
+      modifier = barModifier,
     )
   }
 }
@@ -927,7 +808,7 @@ fun StopFilterChipsRow(
     modifier = modifier
       .fillMaxWidth()
       .horizontalScroll(rememberScrollState()),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     TransportStopFilter.entries.forEach { filter ->
       val selected = selectedFilter == filter
@@ -936,41 +817,12 @@ fun StopFilterChipsRow(
         TransportStopFilter.PENDING -> pendingCount
         TransportStopFilter.COMPLETED -> completedCount
       }
-      Surface(
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(999.dp),
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
-        shadowElevation = if (selected) 2.dp else 0.5.dp,
-        modifier = Modifier
-          .clip(RoundedCornerShape(999.dp))
-          .clickable { onSelectFilter(filter) }
-          .testTag("transport_filter_${filter.name.lowercase()}"),
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Text(
-            text = filter.label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-          )
-          Surface(
-            color = if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(999.dp),
-          ) {
-            Text(
-              text = count.toString(),
-              style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-              fontWeight = FontWeight.Bold,
-              color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-            )
-          }
-        }
-      }
+      StandardFilterChip(
+        label = "${filter.label} ($count)",
+        selected = selected,
+        onClick = { onSelectFilter(filter) },
+        modifier = Modifier.testTag("transport_filter_${filter.name.lowercase()}"),
+      )
     }
   }
 }
@@ -993,6 +845,8 @@ fun TransportMapCard(
   onPinSelected: (String) -> Unit,
   onDirectionsBannerClick: () -> Unit,
   onLaunchExternalMapsClick: () -> Unit,
+  defaultHubLatitude: Double? = null,
+  defaultHubLongitude: Double? = null,
   modifier: Modifier = Modifier,
 ) {
   val activeStop = planState.activeTargetStop
@@ -1103,6 +957,8 @@ fun TransportMapCard(
         fitBoundsIncludesUser = !planState.isAllRoutesMode,
         focusShopTrigger = focusShopTrigger,
         showAllRouteTracks = planState.isAllRoutesMode,
+        defaultCenterLat = defaultHubLatitude,
+        defaultCenterLng = defaultHubLongitude,
         onPinSelected = onPinSelected,
         modifier = Modifier.fillMaxSize(),
       )

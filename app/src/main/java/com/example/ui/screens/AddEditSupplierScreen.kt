@@ -54,8 +54,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -74,6 +72,7 @@ import androidx.core.content.FileProvider
 import com.example.data.model.Supplier
 import com.example.data.model.SupplierCatalogHelper
 import com.example.data.model.SupplierStatus
+import com.example.ui.components.HomelyDetailTopBar
 import com.example.ui.components.copyPickedImageToInternalStorage
 import com.example.ui.components.createCameraPhotoFile
 import com.example.ui.components.fetchCurrentDeviceLocation
@@ -335,66 +334,32 @@ fun AddEditSupplierScreen(
     contentWindowInsets = WindowInsets.safeDrawing,
     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     topBar = {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        TopAppBar(
-          colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-          ),
-          navigationIcon = {
-            IconButton(
-              onClick = handleBackNavigation,
-              modifier = Modifier.testTag("back_supplier_form_button"),
-            ) {
-              Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Go back")
-            }
-          },
-          title = {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.size(30.dp),
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    imageVector = Icons.Rounded.Factory,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(18.dp),
-                  )
-                }
-              }
+      HomelyDetailTopBar(
+        title = if (existingSupplier == null) "Register Supplier" else "Edit ${existingSupplier.supplierCode}",
+        subtitle = "Supplier Network",
+        leadingIcon = Icons.Rounded.Factory,
+        backTestTag = "back_supplier_form_button",
+        backContentDescription = "Go back",
+        onBack = handleBackNavigation,
+        actions = {
+          Surface(
+            color = MaterialTheme.colorScheme.secondary,
+            shape = CircleShape,
+            modifier = Modifier
+              .padding(end = 12.dp)
+              .size(34.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
               Text(
-                text = if (existingSupplier == null) "Register Supplier" else "Edit ${existingSupplier.supplierCode}",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                text = userInitials,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondary,
               )
             }
-          },
-          actions = {
-            Surface(
-              color = MaterialTheme.colorScheme.secondary,
-              shape = CircleShape,
-              modifier = Modifier
-                .padding(end = 12.dp)
-                .size(34.dp),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Text(
-                  text = userInitials,
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSecondary,
-                )
-              }
-            }
-          },
-        )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-      }
+          }
+        },
+      )
     },
     bottomBar = {
       Surface(
