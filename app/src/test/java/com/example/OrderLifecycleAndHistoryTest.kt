@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -428,9 +429,14 @@ class OrderLifecycleAndHistoryTest {
     }
 
     composeTestRule.waitForIdle()
-    // 10th module present inside More drawer
+    // All 5 expanded More modules appear in a single horizontal row
     composeTestRule.onNodeWithText("More Modules (5)").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("nav_order_history").assertIsDisplayed().performClick()
+    val expandedTags = listOf("nav_suppliers", "nav_routes", "nav_payments", "nav_products", "nav_order_history")
+    val topYs = expandedTags.map { tag ->
+      composeTestRule.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot().top.value
+    }
+    assertTrue("Expected all 5 More menu items in one row, topYs=$topYs", topYs.max() - topYs.min() < 2f)
+    composeTestRule.onNodeWithTag("nav_order_history").performClick()
     assertEquals(AppDestination.ORDER_HISTORY, selectedTab)
 
     // Order History shows both settled orders, omits active CONFIRMED order

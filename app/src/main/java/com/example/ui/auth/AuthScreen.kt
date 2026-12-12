@@ -68,14 +68,16 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+private tailrec fun Context?.findActivity(): Activity? = when (this) {
   is Activity -> this
   is ContextWrapper -> baseContext.findActivity()
   else -> null
@@ -111,7 +113,10 @@ fun attemptAutoSignIn(
 
   return scope.launch {
     try {
-      val activityContext = context.findActivity() ?: context
+      val activityContext = context.findActivity() ?: run {
+        onUnauthenticated()
+        return@launch
+      }
       val result = credentialManager.getCredential(activityContext, request)
       val credential = result.credential
       if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
@@ -122,6 +127,8 @@ fun attemptAutoSignIn(
       } else {
         onUnauthenticated()
       }
+    } catch (e: CancellationException) {
+      throw e
     } catch (_: Exception) {
       onUnauthenticated()
     }
@@ -135,7 +142,12 @@ fun onGoogleSignInClicked(
   onAuthError: (String) -> Unit,
   scope: CoroutineScope,
   onAuthCancelled: () -> Unit = {},
+  priorAutoSignInJob: Job? = null,
 ) {
+  val activityContext = context.findActivity() ?: run {
+    onAuthError("Unable to launch Google Sign-In without an Activity context")
+    return
+  }
   val clientId = try {
     context.getString(R.string.default_web_client_id)
   } catch (_: Exception) {
@@ -150,7 +162,7 @@ fun onGoogleSignInClicked(
 
   scope.launch {
     try {
-      val activityContext = context.findActivity() ?: context
+      priorAutoSignInJob?.cancelAndJoin()
       val result = credentialManager.getCredential(activityContext, request)
       val credential = result.credential
       if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
@@ -173,6 +185,8 @@ fun onGoogleSignInClicked(
         ?: e.localizedMessage
         ?: "Google Sign-In failed (${e.type})"
       onAuthError(detail)
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
       Log.e("Auth", "Google Sign-In failed", e)
       onAuthError(e.localizedMessage ?: "Google Sign-In failed")
@@ -331,7 +345,6 @@ fun AuthScreen(
 
       Button(
         onClick = {
-          autoSignInJob?.cancel()
           errorMessage = null
           isLoading = true
           onGoogleSignInClicked(
@@ -350,6 +363,7 @@ fun AuthScreen(
               isLoading = false
               errorMessage = "Google Sign-In was cancelled or dismissed. Ensure a Google account is signed in on this device/emulator and tap Sign in with Google again, or use Skip Login (Test Mode) + Laptop Server."
             },
+            priorAutoSignInJob = autoSignInJob,
           )
         },
         enabled = !isLoading,

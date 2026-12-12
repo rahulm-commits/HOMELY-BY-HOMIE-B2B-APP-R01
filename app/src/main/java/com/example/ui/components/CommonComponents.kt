@@ -511,9 +511,9 @@ fun HomelyBottomBar(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
         modifier = Modifier
           .fillMaxWidth()
-          .padding(horizontal = 12.dp),
+          .padding(horizontal = 8.dp),
       ) {
-        Column(modifier = Modifier.padding(10.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -523,6 +523,7 @@ fun HomelyBottomBar(
               text = "More Modules (${AppDestination.expandedMenuItems.size})",
               style = MaterialTheme.typography.titleSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(start = 4.dp),
             )
             Box(
               modifier = Modifier
@@ -540,61 +541,55 @@ fun HomelyBottomBar(
             }
           }
           Spacer(modifier = Modifier.height(4.dp))
-          val itemRows = remember { AppDestination.expandedMenuItems.chunked(3) }
-          Column(
+          Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
           ) {
-            itemRows.forEach { rowItems ->
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            AppDestination.expandedMenuItems.forEach { item ->
+              val selected = currentDestination == item
+              Surface(
+                color = if (selected) {
+                  MaterialTheme.colorScheme.primaryContainer
+                } else {
+                  MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .minimumInteractiveComponentSize()
+                  .clip(RoundedCornerShape(12.dp))
+                  .clickable { onSelectDestination(item) }
+                  .testTag(item.testTag),
               ) {
-                rowItems.forEach { item ->
-                  val selected = currentDestination == item
-                  Surface(
-                    color = if (selected) {
-                      MaterialTheme.colorScheme.primaryContainer
+                Column(
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.Center,
+                  modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp),
+                ) {
+                  Icon(
+                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                    contentDescription = item.title,
+                    tint = if (selected) {
+                      MaterialTheme.colorScheme.primary
                     } else {
-                      MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                      MaterialTheme.colorScheme.onSurface
                     },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                      .weight(1f)
-                      .minimumInteractiveComponentSize()
-                      .clip(RoundedCornerShape(12.dp))
-                      .clickable { onSelectDestination(item) }
-                      .testTag(item.testTag),
-                  ) {
-                    Column(
-                      horizontalAlignment = Alignment.CenterHorizontally,
-                      verticalArrangement = Arrangement.Center,
-                      modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-                    ) {
-                      Icon(
-                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                        contentDescription = item.title,
-                        tint = if (selected) {
-                          MaterialTheme.colorScheme.primary
-                        } else {
-                          MaterialTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.size(21.dp),
-                      )
-                      Spacer(modifier = Modifier.height(3.dp))
-                      Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) {
-                          MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                          MaterialTheme.colorScheme.onSurface
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                    }
-                  }
+                    modifier = Modifier.size(20.dp),
+                  )
+                  Spacer(modifier = Modifier.height(3.dp))
+                  Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) {
+                      MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                      MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                  )
                 }
               }
             }
